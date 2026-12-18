@@ -8,22 +8,47 @@
 #include "PossibleAttackTargetsValue.h"
 #include "CcMarkHoldPolicy.h"
 #include "playerbot/GroupMembers.h"
+#include "playerbot/policy/combat/AutoCcPolicy.h"
 #include "../../../../runtime/CcOrderFamily.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
+#include "../../../../runtime/PlayerbotAIStorage.h"
 #include "../../../../runtime/TotemSpellPolicy.h"
+#include "../../../../runtime/WhyTrace.h"
+
+static_assert(ai::autocc::ClassWarrior == CLASS_WARRIOR, "AutoCcPolicy.h: warrior id");
+static_assert(ai::autocc::ClassPaladin == CLASS_PALADIN, "AutoCcPolicy.h: paladin id");
+static_assert(ai::autocc::ClassHunter == CLASS_HUNTER, "AutoCcPolicy.h: hunter id");
+static_assert(ai::autocc::ClassRogue == CLASS_ROGUE, "AutoCcPolicy.h: rogue id");
+static_assert(ai::autocc::ClassPriest == CLASS_PRIEST, "AutoCcPolicy.h: priest id");
+static_assert(ai::autocc::ClassShaman == CLASS_SHAMAN, "AutoCcPolicy.h: shaman id");
+static_assert(ai::autocc::ClassMage == CLASS_MAGE, "AutoCcPolicy.h: mage id");
+static_assert(ai::autocc::ClassWarlock == CLASS_WARLOCK, "AutoCcPolicy.h: warlock id");
+static_assert(ai::autocc::ClassDruid == CLASS_DRUID, "AutoCcPolicy.h: druid id");
+static_assert(ai::autocc::CreatureBeast == CREATURE_TYPE_BEAST, "AutoCcPolicy.h: beast id");
+static_assert(ai::autocc::CreatureDragonkin == CREATURE_TYPE_DRAGONKIN, "AutoCcPolicy.h: dragonkin id");
+static_assert(ai::autocc::CreatureDemon == CREATURE_TYPE_DEMON, "AutoCcPolicy.h: demon id");
+static_assert(ai::autocc::CreatureElemental == CREATURE_TYPE_ELEMENTAL, "AutoCcPolicy.h: elemental id");
+static_assert(ai::autocc::CreatureUndead == CREATURE_TYPE_UNDEAD, "AutoCcPolicy.h: undead id");
+static_assert(ai::autocc::CreatureHumanoid == CREATURE_TYPE_HUMANOID, "AutoCcPolicy.h: humanoid id");
+static_assert(ai::autocc::CreatureCritter == CREATURE_TYPE_CRITTER, "AutoCcPolicy.h: critter id");
+static_assert(ai::autocc::CreatureMechanical == CREATURE_TYPE_MECHANICAL, "AutoCcPolicy.h: mechanical id");
 
 using namespace ai;
 
 class FindTargetForCcStrategy : public FindNonCcTargetStrategy
 {
 public:
-    FindTargetForCcStrategy(PlayerbotAI* ai, std::string spell) : FindNonCcTargetStrategy(ai)
+    FindTargetForCcStrategy(PlayerbotAI* ai, std::string spell, bool botAlreadyCcing) : FindNonCcTargetStrategy(ai)
     {
         this->spell = spell;
+        this->botAlreadyCcing = botAlreadyCcing;
         maxDistance = 0;
         // Once per calculation: the bot's bound party runs a run leader
         // (`.bot run`), whose crowd control is its ordered mark only.
         inRun = TortoiseBots::BotCommands::IsInRunningDungeonRun(ai->GetBot());
+        selfIsHealer = PlayerbotAI::IsHeal(ai->GetBot());
+        if (selfIsHealer)
+            CollectOtherPartyBots();
     }
 
 public:
@@ -32,6 +57,9 @@ public:
         Player* bot = ai->GetBot();
 
         AiObjectContext* context = ai->GetAiObjectContext();
+
+        if (botAlreadyCcing)
+            return;
 
         // The assigned mark wins the whole tournament: the free-pick rules
         // below assign `result` without looking at what it holds, so an
@@ -83,15 +111,36 @@ public:
         if (inRun && !assignedTarget)
             return;
 
-        // Never a free pick on a mob the group is fighting: a sheep there is
-        // broken by the next hit (Blade Flurry, a swing, a pet). Only an
-        // explicit mark may CC a mob someone is on. Holds for the legacy
-        // chooser and for "auto cc" alike.
-        if (!assignedTarget && IsGroupFighting(creature))
+        // The legacy chooser never free-picks a mob the group is fighting: a
+        // sheep there is broken by the next hit (Blade Flurry, a swing, a
+        // pet). Only an explicit mark may CC a mob someone is on. Auto cc
+        // uses the policy's tank-only guard and health threshold below, so a
+        // damage dealer already on the add does not block it.
+        bool const autoCc = ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT);
+        if (!assignedTarget && !autoCc && IsGroupFighting(creature))
             return;
 
-        if (!ai->CanCastSpell(spell, creature, true, nullptr, assignedTarget, true))
+        autocc::Spell const ccSpell = autoCc ? autocc::SpellFromName(spell) : autocc::Spell::None;
+        std::uint32_t const ccKind = autocc::SpellPermissionKind(ccSpell);
+        if (autoCc && !assignedTarget &&
+            (ccSpell == autocc::Spell::None ||
+             !autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) ||
+             !autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()) ||
+             (ccKind != 0 && (ai->GetCcDeniedMask() & ccKind) != 0)))
+        {
+            TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc",
+                "spell=" + spell + " entry=" + std::to_string(creature->GetEntry()) + " spell-unfit type=" +
+                std::to_string(creature->GetCreatureType()));
             return;
+        }
+
+        if (!ai->CanCastSpell(spell, creature, true, nullptr, assignedTarget, true))
+        {
+            if (autoCc)
+                TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc",
+                    "spell=" + spell + " entry=" + std::to_string(creature->GetEntry()) + " cannot-cast");
+            return;
+        }
 
         if (assignedTarget)
         {
@@ -118,29 +167,27 @@ public:
             return;
         }
 
-        // Opt-in smart auto CC ("auto cc" strategy, OFF by default): sheep the
-        // loose add. Explicit marks always win (returned above), so this only
-        // runs unmarked candidates. All conditions must hold:
-        // - the bot may CC at all here (group combat),
-        // - the candidate hits a party healer or caster, never the tank,
-        // - NOBODY in the group is attacking or targeting it (IsGroupFighting
-        //   above: members' victim + selection, pets' victim),
-        // - it carries NO periodic damage aura from any source (else sheep is
-        //   pointless — owner's words; shyalya check #8, but for every spell),
-        // - it is not the only enemy in the fight (never sheep the last mob),
-        // - it is not skull-marked (the tank's target is covered by "attacked").
-        // One bot per mob falls out of the shared aura state: the first sheep
-        // makes HasBreakableCC true, so every other bot's chooser skips it
-        // (stage-1 guard above); one target per bot falls out of the
-        // HasMyAura pre-pass in Calculate (a bot holding a sheep returns NULL).
-        // A broken sheep is never re-sheeped: once DoT'd/attacked the guards
-        // below reject it, and the mark path stays authoritative.
-        // With the toggle on this is the only free pick: the legacy chooser
-        // below must not run, since the toggle also lifts the dungeon gate.
-        if (ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT))
+        // Smart auto CC ("auto cc"): take the loose add. Explicit marks always
+        // win (returned above), so this only runs unmarked candidates. The
+        // decision is the pure policy in policy/combat/AutoCcPolicy.h; this
+        // branch fills its facts from the live group and keeps the nearest
+        // fitting candidate. With the strategy present this is the only free
+        // pick (the legacy chooser below must not run, since the strategy
+        // also lifts the dungeon mark gate).
+        if (autoCc)
         {
-            if (IsAutoCcTarget(creature))
-                result = creature;
+            if (ccSpell != autocc::Spell::None &&
+                autocc::SpellUsableForAutoCcOnCreature(ccSpell, creature->GetCreatureType(), bot->IsInCombat(),
+                    ai->GetCcDeniedMask()) &&
+                IsAutoCcTarget(creature))
+            {
+                float const distance = sServerFacade.GetDistance2d(bot, creature);
+                if (!result || distance < maxDistance)
+                {
+                    result = creature;
+                    maxDistance = distance;
+                }
+            }
             return;
         }
 
@@ -203,6 +250,33 @@ public:
     }
 
 private:
+    void CollectOtherPartyBots()
+    {
+        Player* bot = ai->GetBot();
+        Group* group = bot->GetGroup();
+        if (!group)
+            return;
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (!member || member == bot || !sServerFacade.IsAlive(member) ||
+                member->GetMapId() != bot->GetMapId())
+                continue;
+            PlayerbotAI* memberAi = PlayerbotAIStorage::Instance().GetAI(member);
+            if (!memberAi)
+                continue;
+            autocc::PartyCcMember entry;
+            entry.alive = member->IsInWorld() && sServerFacade.IsAlive(member);
+            entry.sameMap = member->GetMapId() == bot->GetMapId();
+            entry.hasCcKit = memberAi->HasStrategy("cc", BotState::BOT_STATE_COMBAT);
+            entry.isHealer = PlayerbotAI::IsHeal(member);
+            entry.isTank = PlayerbotAI::IsTank(member);
+            entry.knownSpells = autocc::KnownAutoCcSpells(member->GetClass(),
+                [memberAi](char const* name) { return memberAi->HasSpell(std::string(name)); });
+            entry.deniedMask = memberAi->GetCcDeniedMask();
+            otherPartyBots.push_back(entry);
+        }
+    }
+
     // True when a group member (this bot included) or a member's pet is
     // fighting the mob: its victim, or another member's selected target (a
     // bot's attack target, a player's target). This bot's own selection is
@@ -233,62 +307,141 @@ private:
         return false;
     }
 
-    // Smart auto-CC candidacy, see the call site for the rules.
-    bool IsAutoCcTarget(Unit* creature)
+    // True when the group's tank (or its pet) is attacking or targeting the
+    // mob. Other members targeting or starting to hit it do not count: the
+    // damage dealers leave it once the CC lands.
+    bool IsTankAttackingOrTargeting(Unit* creature)
     {
         Player* bot = ai->GetBot();
         Group* group = bot->GetGroup();
-        if (!group || !bot->IsInWorld())
+        const ObjectGuid guid = creature->GetGUID();
+        if (!group)
+        {
+            if (!PlayerbotAI::IsTank(bot))
+                return false;
+            if (bot->GetVictim() == creature)
+                return true;
+            if (Unit* pet = bot->GetPet())
+                if (pet->GetVictim() == creature)
+                    return true;
             return false;
+        }
 
-        // Group combat only: at least two live enemies engaged with the group.
-        // Count distinct attackers (one mob may hit several members).
-        std::set<Unit*> liveEnemies;
         for (Player* member : LiveGroupMembers(group))
         {
             if (!member || !sServerFacade.IsAlive(member) || member->GetMapId() != bot->GetMapId())
                 continue;
-            for (Unit* attacker : member->getAttackers())
-                if (attacker && sServerFacade.IsAlive(attacker))
-                    liveEnemies.insert(attacker);
-            if (liveEnemies.size() > 1)
-                break;
+            if (!PlayerbotAI::IsTank(member))
+                continue;
+            if (member->GetVictim() == creature)
+                return true;
+            if (member != bot && member->GetTarget() == guid)
+                return true;
+            if (Unit* pet = member->GetPet())
+                if (pet->GetVictim() == creature)
+                    return true;
         }
-        if (liveEnemies.size() < 2)
-            return false;
+        return false;
+    }
 
-        // Must hit a party healer or caster — never the tank, never nobody.
-        // Victim decides; no threat-manager consult needed for the question
-        // "who is this mob chewing on".
+    // Smart auto-CC candidacy: the live facts for policy/combat/AutoCcPolicy.h.
+    bool IsAutoCcTarget(Unit* creature)
+    {
+        Player* bot = ai->GetBot();
+        Group* group = bot->GetGroup();
+
+        autocc::AutoCcCandidateFacts facts;
+        facts.inWorld = bot->IsInWorld();
+        facts.inGroup = group != nullptr;
+
+        // Group combat only: at least two live enemies engaged with the group.
+        // Count distinct attackers (one mob may hit several members).
+        std::set<Unit*> liveEnemies;
+        if (group)
+        {
+            for (Player* member : LiveGroupMembers(group))
+            {
+                if (!member || !sServerFacade.IsAlive(member) || member->GetMapId() != bot->GetMapId())
+                    continue;
+                for (Unit* attacker : member->getAttackers())
+                    if (attacker && sServerFacade.IsAlive(attacker))
+                        liveEnemies.insert(attacker);
+                if (liveEnemies.size() > 1)
+                    break;
+            }
+        }
+        facts.liveEnemies = static_cast<std::uint32_t>(liveEnemies.size());
+
+        // A mob hitting any group member (or a member's pet) except a tank.
         Unit* victim = creature->GetVictim();
-        if (!victim)
-            return false;
-        Player* victimPlayer = dynamic_cast<Player*>(victim);
-        if (!victimPlayer)
-            return false;
-        if (ai->IsTank(victimPlayer))
-            return false;
-        if (!PlayerbotAI::IsHeal(victimPlayer) && !ai->IsRanged(victimPlayer))
-            return false;
+        if (victim)
+        {
+            Player* victimPlayer = dynamic_cast<Player*>(victim);
+            if (victimPlayer)
+            {
+                if (group && victimPlayer->GetGroup() == group && sServerFacade.IsAlive(victimPlayer) &&
+                    victimPlayer->GetMapId() == bot->GetMapId())
+                {
+                    facts.victimIsGroupMember = true;
+                    facts.victimIsTank = PlayerbotAI::IsTank(victimPlayer);
+                }
+            }
+            else
+            {
+                Player* owner = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
+                if (owner && group && owner->GetGroup() == group && sServerFacade.IsAlive(owner) &&
+                    owner->GetMapId() == bot->GetMapId())
+                {
+                    facts.victimIsGroupPet = true;
+                    facts.victimIsTank = PlayerbotAI::IsTank(owner);
+                }
+            }
+        }
 
-        // "Nobody in the group attacks it" (tank's target included) is the
-        // IsGroupFighting guard in CheckAttacker, already passed here.
-
-        // No periodic damage aura from any source — sheep would be pointless.
-        // Shyalya precedent (CcTargetValue check #8) exempted fear/banish;
-        // here even those are pointless on a dotted mob, so no exemptions.
-        if (creature->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE))
-            return false;
-
-        // Not skull-marked (focus fire stays sacred).
-        if (group->GetTargetIcon(7) == creature->GetGUID())
-            return false;
-
-        return true;
+        facts.tankAttackingOrTargeting = IsTankAttackingOrTargeting(creature);
+        facts.healthPct = creature->GetHealthPct();
+        facts.periodicDamage = creature->HasAuraType(SPELL_AURA_PERIODIC_DAMAGE);
+        if (group)
+        {
+            for (uint8 icon = 0; icon < 8; ++icon)
+            {
+                if (group->GetTargetIcon(icon) == creature->GetGUID())
+                {
+                    facts.marked = true;
+                    break;
+                }
+            }
+        }
+        facts.alreadyCrowdControlled = ai->HasAura(spell, creature) ||
+            (spell == "polymorph" &&
+                (ai->HasMyAura("polymorph: pig", creature) || ai->HasMyAura("polymorph: turtle", creature))) ||
+            PossibleAttackTargetsValue::HasBreakableCC(creature, bot) ||
+            PossibleAttackTargetsValue::HasUnBreakableCC(creature, bot);
+        facts.botAlreadyCcing = botAlreadyCcing;
+        if (selfIsHealer)
+            facts.healerDefers = autocc::HealerDefersToOther(true, otherPartyBots, creature->GetCreatureType(),
+                bot->IsInCombat());
+        bool const picked = autocc::IsAutoCcTarget(facts);
+        if (TortoiseBots::WhyTraceService::Instance().Traces(ai))
+        {
+            char line[320];
+            snprintf(line, sizeof(line),
+                "spell=%s entry=%u picked=%d enemies=%u victimMember=%d victimPet=%d victimTank=%d tankOn=%d hp=%u dot=%d "
+                "marked=%d held=%d busy=%d healerDefers=%d",
+                spell.c_str(), creature->GetEntry(), picked ? 1 : 0, facts.liveEnemies, facts.victimIsGroupMember,
+                facts.victimIsGroupPet, facts.victimIsTank, facts.tankAttackingOrTargeting, unsigned(facts.healthPct),
+                facts.periodicDamage, facts.marked, facts.alreadyCrowdControlled, facts.botAlreadyCcing,
+                facts.healerDefers);
+            TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc", line);
+        }
+        return picked;
     }
 
     std::string spell;
     bool inRun = false;
+    bool botAlreadyCcing = false;
+    bool selfIsHealer = false;
+    std::vector<autocc::PartyCcMember> otherPartyBots;
     float maxDistance;
 };
 
@@ -296,6 +449,7 @@ Unit* CcTargetValue::Calculate()
 {
     std::list<ObjectGuid> possible = AI_VALUE(std::list<ObjectGuid>,"possible targets no los");
 
+    bool botAlreadyCcing = false;
     for (std::list<ObjectGuid>::iterator i = possible.begin(); i != possible.end(); ++i)
     {
         ObjectGuid guid = *i;
@@ -307,18 +461,22 @@ Unit* CcTargetValue::Calculate()
             continue;
 
         if (ai->HasMyAura(CcAuraName(qualifier), add))
-            return NULL;
+        {
+            botAlreadyCcing = true;
+            break;
+        }
 
         if (qualifier == "polymorph")
         {
-            if (ai->HasMyAura("polymorph: pig", add))
-                return NULL;
-            if (ai->HasMyAura("polymorph: turtle", add))
-                return NULL;
+            if (ai->HasMyAura("polymorph: pig", add) || ai->HasMyAura("polymorph: turtle", add))
+            {
+                botAlreadyCcing = true;
+                break;
+            }
         }
     }
 
-    FindTargetForCcStrategy strategy(ai, qualifier);
+    FindTargetForCcStrategy strategy(ai, qualifier, botAlreadyCcing);
 
     // An order assigned a mark (ApplyCcOrder writes `rti cc` and the family
     // together; a plain Moon mark carries "none"): it is the target at any

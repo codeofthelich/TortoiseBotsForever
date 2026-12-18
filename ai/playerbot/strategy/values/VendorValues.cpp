@@ -3,6 +3,9 @@
 #include "ItemUsageValue.h"
 #include "BudgetValues.h"
 #include "playerbot/policy/gear/VendorWeaponUpgradePolicy.h"
+#include "playerbot/policy/gear/VendorGearUpgradePolicy.h"
+#include "playerbot/PlayerbotAIConfig.h"
+#include "Item.h"
 #include "playerbot/policy/gear/SpecWeaponPolicy.h"
 #include "runtime/HireLifecycle.h"
 #include "playerbot/RandomItemMgr.h"
@@ -86,34 +89,60 @@ bool VendorHasUsefulItemValue::Calculate()
         if (freeMoney.find(usage) == freeMoney.end() || proto->GetBuyPrice() > freeMoney[usage])
         {
             // Vendor stock the bot does not own yet never scores EQUIP (the
-            // classifier only evaluates items it has seen), so a real weapon or
-            // shield upgrade would keep this trigger dark and the fallback buy
-            // loop in BuyAction would never run. Same audit rules: spec-allowed,
-            // usable now, better by scoring, affordable under the trainer
-            // reserve. Masterless pool bots only; owned alts (not random),
-            // bots with a live master, and hired companions (whose character
-            // is deleted at hire end, even mid grace period) never spend.
+            // classifier only evaluates items it has seen), so a real weapon,
+            // shield or armour upgrade would keep this trigger dark and the
+            // fallback buy loop in BuyAction would never run. Same audit rules:
+            // spec-allowed, usable now, better by scoring. Masterless pool
+            // bots only; owned alts (not random), bots with a live master and
+            // hired companions (whose character is deleted at hire end, even
+            // mid grace period) never spend.
             if (ai->HasActivePlayerMaster() || ai->HasRealPlayerMaster() ||
                 !sRandomBotFacade.IsRandomBot(bot) ||
                 TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()))
                 continue;
-            if (!IsVendorWeaponUpgradeCandidate(proto->GetClass(), proto->GetSubClass()))
+            if (!ai::IsVendorGearUpgradeCandidate(proto->GetClass(), proto->GetSubClass()))
                 continue;
-            // A shield spec never buys an off-hand weapon (same veto as the
-            // BuyAction pass: it would only ping-pong the shield).
             uint32 vendorSpecId = sRandomItemMgr.GetPlayerSpecId(bot, ai);
             if (!vendorSpecId)
                 vendorSpecId = sRandomItemMgr.GetFallbackSpecId(bot->GetClass());
-            if (proto->GetClass() == ITEM_CLASS_WEAPON &&
-                ai::SpecUsesShieldOffHand(bot->GetClass(), sRandomItemMgr.GetSpecName(vendorSpecId)))
+            ItemQualifier gearQualifier(vendorItem->item);
+            if (ItemUsageValue::QueryItemUsageForEquip(gearQualifier, bot, ai) != ItemUsage::ITEM_USAGE_EQUIP)
                 continue;
-            ItemQualifier weaponQualifier(vendorItem->item);
-            if (ItemUsageValue::QueryItemUsageForEquip(weaponQualifier, bot, ai) != ItemUsage::ITEM_USAGE_EQUIP)
-                continue;
-            RESET_AI_VALUE2(uint32, "total money needed for", (uint32)NeedMoneyFor::spells);
-            uint32 spellReserve = AI_VALUE2(uint32, "total money needed for", (uint32)NeedMoneyFor::spells);
-            if (!VendorWeaponUpgradeAffordable(proto->GetBuyPrice(), bot->GetMoney(), spellReserve))
-                continue;
+            // Weapon/shield upgrades keep the trainer-reserve rule (a shield
+            // spec never buys an off-hand weapon: it would only ping-pong the
+            // shield).
+            if (IsVendorWeaponUpgradeCandidate(proto->GetClass(), proto->GetSubClass()) &&
+                !(proto->GetClass() == ITEM_CLASS_WEAPON &&
+                    ai::SpecUsesShieldOffHand(bot->GetClass(), sRandomItemMgr.GetSpecName(vendorSpecId))))
+            {
+                RESET_AI_VALUE2(uint32, "total money needed for", (uint32)NeedMoneyFor::spells);
+                uint32 spellReserve = AI_VALUE2(uint32, "total money needed for", (uint32)NeedMoneyFor::spells);
+                if (VendorWeaponUpgradeAffordable(proto->GetBuyPrice(), bot->GetMoney(), spellReserve))
+                    return true;
+            }
+            // Weak-slot gear (issue #1284): same rule as the BuyAction gear
+            // pass: empty or clearly outdated grey/white slot, role fit, item
+            // level cap and the bot's own "free money for gear" budget.
+            if (ai::VendorGearItemLevelAllowed(proto->GetBaseItemLevel(), bot->GetLevel(),
+                    sPlayerbotAIConfig.ahMarketBuyMaxItemLevelAboveLevel,
+                    sPlayerbotAIConfig.randomGearMaxLevel) &&
+                (proto->GetClass() != ITEM_CLASS_ARMOR ||
+                    sRandomItemMgr.ShouldEquipArmorForSpec(bot->GetClass(), vendorSpecId, proto)))
+            {
+                uint8 const slot = ItemUsageValue::GetPreferredEquipSlot(bot, nullptr, proto, ai);
+                if (slot != NULL_SLOT && slot != EQUIPMENT_SLOT_BODY && slot != EQUIPMENT_SLOT_TABARD)
+                {
+                    Item* worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+                    ItemTemplate const* wornProto = worn ? worn->GetTemplate() : nullptr;
+                    if (ai::VendorGearSlotWantsUpgrade(wornProto != nullptr,
+                            wornProto ? wornProto->GetQuality() : 0,
+                            wornProto ? wornProto->GetBaseItemLevel() : 0, bot->GetLevel()) &&
+                        ai::VendorGearUpgradeAffordable(proto->GetBuyPrice(), bot->GetMoney(),
+                            freeMoney[ItemUsage::ITEM_USAGE_EQUIP]))
+                        return true;
+                }
+            }
+            continue;
         }
 
         return true;

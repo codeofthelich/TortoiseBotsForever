@@ -206,6 +206,13 @@ inline bool CanInitiateBotDuel(DuelCandidateInput const& in)
     return true;
 }
 
+// Each bot gets one roll for its session (0-99): it takes part in bot-vs-bot duels when the roll is under the
+// configured percentage. 0 disables bot-vs-bot duels, 100 lets every eligible bot duel as before.
+inline bool DuelBotWilling(uint32_t rollPercent, uint32_t duelPercent)
+{
+    return duelPercent > 0 && (duelPercent >= 100 || rollPercent < duelPercent);
+}
+
 inline bool ShouldAcceptBotDuel(
     bool botAlive,
     bool botInCombat,

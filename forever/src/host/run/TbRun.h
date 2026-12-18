@@ -137,6 +137,9 @@ struct RunRec
     std::string seenHold;                        // the step hold the last `hold` event named (DungeonRun::StepHoldText); empty: none
     size_t seenHoldStep = 0;                     // ... and the step it held
     bool seenCombat = false;
+    DungeonRun::Run::FightShape observedFight; // bounded host fallback if regroup preempts the policy fight end
+    bool clawbertEatCast = false;
+    bool clawbertEatLogged = false;
     // A fight-end event the kill grace still holds: its line goes out when the grace ends, so a kill that lands a
     // second after the fight is in it (Run::fightGraceOn).
     bool fightEndPending = false;
@@ -188,6 +191,9 @@ struct RunRec
     // The game time of the last `combat-drop` event (a held unit's combat dropped): one line per kCombatDropRepeatMs
     // while the same fight is dropped, so a live run says which unit the drop was for.
     uint32 combatDropNoteMs = 0;
+    // The game time of the last refused loot-method restore log: one line per kLootRestoreRefusedLogMs while a
+    // paused run retries the restore every observation.
+    uint32 lootRestoreRefusedLogMs = 0;
 
     // ---- S9 (package C9): what the run keys and the step-end events read. Plain data from the last tick's facts: the facts the policy decided on. ----
     std::string carrier;                         // the bot a loot / open / use_item step goes to (empty on any other step)

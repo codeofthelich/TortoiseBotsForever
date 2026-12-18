@@ -147,6 +147,13 @@ void TheHoldFollowsTheOwner()
     for (BossMover m : { BossMover::None, BossMover::TankPost, BossMover::DutyHealer, BossMover::KillPickReach,
                          BossMover::Stand, BossMover::Spread })
         CHECK(!BossMoverHoldsAction(m, true, false, false, false));
+    // Holding a stand seat stops other movement only: attacks and casts are never held, and the seated bot keeps
+    // its attack/cast (the #1288 hunter at its seat still fires Auto Shot).
+    CHECK(!BossMoverHoldsAction(BossMover::Stand, false, false, false, false));
+    CHECK(!BossMoverHoldsAction(BossMover::Stand, true, false, false, true));   // a target pick is never held
+    CHECK(CasterReachHeld(BossMover::Stand, false));   // only the caster's *reach* waits
+    CHECK(!MeleeReachHeld(BossMover::Stand, false));   // the melee reach still closes in
+    CHECK(HealReachHeld(BossMover::Stand, false));     // the heal reach waits at the seat
     // Gather in place at the source: the claim holds (in-place read) and so does the hold, so the reach cannot walk
     // the bot off the source and the seek walk it back.
     BossMoverClaims c;

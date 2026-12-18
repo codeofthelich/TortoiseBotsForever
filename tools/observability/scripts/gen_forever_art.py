@@ -14,7 +14,17 @@ Output layout:
   <out>/maps/<uiMapId>.webp   Base-layer (LayerIndex 0) + WorldMapOverlay
                               composite, cropped to LayerWidth x LayerHeight.
   <out>/maps/index.json       {"<uiMapId>": {"w": px, "h": px}, ...}
+  <out>/dungeons/<id>.webp    One floor of a dungeon or raid map: the client's
+                              own in-game map art, composited from its 4x3 tiles.
+  <out>/dungeons/index.json   {"version":1,"dungeons":[{map,name,floors:[{floor,image,width,height,loc_left,loc_right,loc_top,loc_bottom,z_min,z_max}]}]}
   <out>/icons/<fileDataId>.png
+
+Dungeon art comes from UiMap rows of type Dungeon/Micro with UiMapAssignment
+bounds when the client has them. This classic-derived client does not, so the
+script falls back to the client's own `interface/worldmap/<dungeon>/` folders
+using a build listfile (`--listfile`, `fdid;filename` per line) and the
+dashboard's zones.json bounds. Nothing is shipped; every operator generates it
+into `--out` from their own CASC install.
 
 Requires: Pillow (with BLP support) and g++ + zlib headers to build the tiny
 CascLib C wrapper on first run (or pass --casc-lib /path/to/libcasc_wrap.so).
@@ -31,7 +41,8 @@ Usage:
       --client "/path/to/World of Warcraft" \\
       --dbc-dir "/path/to/data/dbc/enUS" \\
       --items-file "/path/to/logs/tortoisebots-items.json" \\
-      [--out /path/to/forever-art] [--only maps|icons] [--icons-from-db2] \\
+      [--listfile "/path/to/build-listfile.csv"] \\
+      [--out /path/to/forever-art] [--only maps|dungeons|icons] [--icons-from-db2] \\
       [--dry-run] [--force]
 """
 
@@ -591,6 +602,228 @@ def generate_maps(casc, dbc_dir, out_dir, dry_run=False, force=False):
     return len(specs), written, skipped, failed
 
 
+def load_listfile(path):
+    """Read a build listfile (`fdid;filename`, optionally quoted) into name -> fdid."""
+    import csv
+    out = {}
+    if not path or not os.path.isfile(path):
+        return out
+    with open(path, newline="", encoding="utf-8", errors="replace") as handle:
+        for row in csv.reader(handle, delimiter=";"):
+            if len(row) < 2:
+                continue
+            try:
+                fdid = int(row[0])
+            except ValueError:
+                continue
+            out[row[1].replace("\\", "/").lower()] = fdid
+    return out
+
+
+def load_map_metadata(data_dir):
+    """The dashboard's own area/file/bounds tables, used for instances the client's UiMap lacks."""
+    maps = {}
+    zones = {}
+    canvas = {}
+    try:
+        with open(os.path.join(data_dir, "zone_maps.json"), encoding="utf-8") as handle:
+            maps = json.load(handle)
+        with open(os.path.join(data_dir, "zones.json"), encoding="utf-8") as handle:
+            zones = json.load(handle)
+        with open(os.path.join(data_dir, "map_canvas.json"), encoding="utf-8") as handle:
+            canvas = json.load(handle)
+    except OSError:
+        pass
+    return maps, zones, canvas
+
+
+def read_assignment_bounds(db, rec_idx):
+    """UiMapAssignment's ten leading floats: UiMin_0/1, UiMax_0/1, Region_0..5.
+
+    The record stores them before the integer columns; the compressed reader
+    exposes only the first float of a wide column, so read the raw span instead.
+    """
+    rec_off, _ = db.records[rec_idx]
+    values = struct.unpack_from("<10f", db.raw, rec_off)
+    return {
+        # Region_0..5 are min x, min y, min z, max x, max y, max z.
+        "loc_bottom": values[4],   # min x (south)
+        "loc_top": values[7],      # max x (north)
+        "loc_right": values[5],    # min y (east)
+        "loc_left": values[8],     # max y (west)
+        "z_min": values[6],
+        "z_max": values[9],
+    }
+
+
+def uimap_dungeon_specs(dbc_dir):
+    """UiMap rows of type Dungeon (4) / Micro (5) with their floor assignment bounds.
+
+    Clients with the retail map tables answer this; the classic-derived client
+    this repository targets has no dungeon UiMaps, so the caller falls back to
+    the client's worldmap folders.
+    """
+    uimap_path = os.path.join(dbc_dir, "UiMap.db2")
+    assign_path = os.path.join(dbc_dir, "UiMapAssignment.db2")
+    if not os.path.isfile(uimap_path) or not os.path.isfile(assign_path):
+        return []
+    uimap = DB2Reader(uimap_path)
+    assign = DB2Reader(assign_path)
+    wanted = {}
+    for i in range(len(uimap.records)):
+        if uimap.get_int(i, 5, signed=True) in (4, 5):
+            wanted[uimap.get_id(i)] = uimap.get_str(i, 0)
+    if not wanted:
+        return []
+    specs = []
+    for i in range(len(assign.records)):
+        ui_map = assign.get_int(i, 4, signed=False)
+        if ui_map not in wanted:
+            continue
+        bounds = read_assignment_bounds(assign, i)
+        specs.append({
+            "ui_map": ui_map,
+            "name": wanted[ui_map],
+            "map": assign.get_int(i, 6, signed=False),
+            "area": assign.get_int(i, 7, signed=False),
+            "order": assign.get_int(i, 5, signed=False),
+            "bounds": bounds,
+        })
+    return specs
+
+
+def compose_floor_files(casc, files, width, height, tile_w=256, tile_h=256):
+    """Composite one floor's 12 tiles (4x3, file 1..12) and crop to the visible canvas."""
+    grid = Image.new("RGBA", (4 * tile_w, 3 * tile_h), (0, 0, 0, 0))
+    painted = 0
+    for index, fdid in enumerate(files, 1):
+        raw = casc.read_file_id(fdid)
+        if raw is None:
+            continue
+        try:
+            tile = Image.open(io.BytesIO(raw)).convert("RGBA")
+            row, col = divmod(index - 1, 4)
+            grid.alpha_composite(tile, (col * tile_w, row * tile_h))
+            painted += 1
+        except Exception as exc:
+            print(f"  tile {index} fdid={fdid}: {exc}")
+    if not painted:
+        return None
+    return grid.crop((0, 0, width, height)).convert("RGB")
+
+
+def generate_dungeons(casc, dbc_dir, out_dir, listfile, data_dir, dry_run=False, force=False):
+    """Write `<out>/dungeons/<id>.webp` per dungeon/raid floor and an index.
+
+    Preferred source: UiMap rows of type Dungeon/Micro, with UiMapAssignment
+    world bounds and z ranges. This client exposes none, so the fallback reads
+    the client's own `interface/worldmap/<dungeon>/<stem><floor>_<tile>.blp`
+    folders from the supplied build listfile and takes the map/area bounds from
+    the dashboard's zones.json (one bound set per instance; no z band).
+    """
+    dungeons_dir = os.path.join(out_dir, "dungeons")
+    index_path = os.path.join(dungeons_dir, "index.json")
+    if not dry_run:
+        os.makedirs(dungeons_dir, exist_ok=True)
+
+    entries = {}
+    written = skipped = failed = 0
+
+    # 1. UiMap dungeon/micro floors, when the client has them.
+    specs = uimap_dungeon_specs(dbc_dir)
+    if specs:
+        art_by_ui_map = {s["id"]: s for s in load_map_definitions(dbc_dir)}
+        for spec in sorted(specs, key=lambda s: (s["map"], s["order"], s["ui_map"])):
+            art = art_by_ui_map.get(spec["ui_map"])
+            if not art:
+                failed += 1
+                continue
+            out_name = f'{spec["ui_map"]}.webp'
+            out_path = os.path.join(dungeons_dir, out_name)
+            if not force and os.path.isfile(out_path):
+                skipped += 1
+            elif not dry_run:
+                grid = compose_floor_files(
+                    casc, [fdid for _r, _c, fdid in art["tiles"]], art["width"], art["height"],
+                    art["tile_w"], art["tile_h"],
+                )
+                if grid is None:
+                    failed += 1
+                    continue
+                grid.save(out_path, "WEBP", quality=WEBP_QUALITY, method=6)
+                written += 1
+            else:
+                written += 1
+            entry = entries.setdefault(str(spec["map"]), {
+                "map": spec["map"], "name": spec["name"], "floors": [],
+            })
+            entry["floors"].append({
+                "floor": len(entry["floors"]) + 1,
+                "ui_map": spec["ui_map"],
+                "image": out_name,
+                "width": art["width"], "height": art["height"],
+                **spec["bounds"],
+            })
+
+    # 2. This client's own dungeon map folders, named by the build listfile.
+    if not entries and listfile:
+        names = load_listfile(listfile)
+        zone_maps, zones, canvas = load_map_metadata(data_dir)
+        pvp_maps = {"AlteracValley", "WarsongGulch", "ArathiBasin"}
+        for key, meta in sorted(zone_maps.items(), key=lambda kv: kv[1].get("map", 0)):
+            map_id = int(meta.get("map", -1))
+            stem = os.path.splitext(meta.get("file", ""))[0]
+            name = meta.get("name", stem)
+            if map_id in (-1, 0, 1) or not stem or name in pvp_maps:
+                continue
+            bounds = zones.get(f"{map_id}_{key}")
+            if not bounds:
+                continue
+            prefix = f"interface/worldmap/{stem.lower()}/{stem.lower()}"
+            floors = {}
+            for path, fdid in names.items():
+                if not path.startswith(prefix) or not path.endswith(".blp"):
+                    continue
+                tail = path[len(prefix):-4]
+                floor_s, sep, tile_s = tail.partition("_")
+                if not sep or not floor_s.isdigit() or not tile_s.isdigit():
+                    continue
+                floors.setdefault(int(floor_s), {})[int(tile_s)] = fdid
+            if not floors:
+                continue
+            size = canvas.get(meta.get("file", ""), {"width": 1002, "height": 668})
+            entry = entries.setdefault(str(map_id), {"map": map_id, "name": name, "floors": []})
+            for floor in sorted(floors):
+                files = [floors[floor].get(i, 0) for i in range(1, 13)]
+                out_name = f"{map_id}_{floor}.webp"
+                out_path = os.path.join(dungeons_dir, out_name)
+                if not force and os.path.isfile(out_path):
+                    skipped += 1
+                elif not dry_run:
+                    grid = compose_floor_files(casc, files, size["width"], size["height"])
+                    if grid is None:
+                        failed += 1
+                        continue
+                    grid.save(out_path, "WEBP", quality=WEBP_QUALITY, method=6)
+                    written += 1
+                else:
+                    written += 1
+                entry["floors"].append({
+                    "floor": floor,
+                    "image": out_name,
+                    "width": size["width"], "height": size["height"],
+                    "loc_left": bounds["loc_left"], "loc_right": bounds["loc_right"],
+                    "loc_top": bounds["loc_top"], "loc_bottom": bounds["loc_bottom"],
+                    "z_min": None, "z_max": None,
+                })
+
+    index = {"version": 1, "dungeons": [entries[k] for k in sorted(entries, key=int)]}
+    if not dry_run:
+        with open(index_path, "w") as handle:
+            json.dump(index, handle, sort_keys=True, separators=(",", ":"))
+    return len(entries), written, skipped, failed
+
+
 def collect_icon_ids(items_file, dbc_dir, from_db2, spells_file=None, names_file=None, include_all=False):
     icon_ids = set()
     item_ids_needing_db2 = set()
@@ -790,7 +1023,11 @@ def main():
                         help="tortoisebots-names.json emitted by the module")
     parser.add_argument("--out", default=os.path.join(base, "data", "forever-art"),
                         help="output directory (default: forever-local/data/forever-art)")
-    parser.add_argument("--only", choices=["maps", "icons", "spells", "talents", "icons-all"],
+    parser.add_argument("--listfile", default=os.environ.get("WOW_LISTFILE"),
+                        help="build listfile (`fdid;filename` CSV) for the client's dungeon map folders; env WOW_LISTFILE")
+    parser.add_argument("--data-dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "data"),
+                        help="dashboard data dir with zones.json/zone_maps.json/map_canvas.json")
+    parser.add_argument("--only", choices=["maps", "dungeons", "icons", "spells", "talents", "icons-all"],
                         help="extract only one target (default: all)")
     parser.add_argument("--icons-from-db2", action="store_true",
                         help="resolve item icons from ItemModifiedAppearance + ItemAppearance.db2 when items lack 'icon'")
@@ -801,10 +1038,11 @@ def main():
     args = parser.parse_args()
 
     run_maps = args.only in (None, "maps")
+    run_dungeons = args.only in (None, "dungeons")
     run_icons = args.only in (None, "icons", "icons-all")
     run_spells = args.only in (None, "spells")
     run_talents = args.only in (None, "talents")
-    needs_casc = (run_maps or run_icons) and not args.dry_run
+    needs_casc = (run_maps or run_dungeons or run_icons) and not args.dry_run
 
     if needs_casc and not args.client:
         parser.error("--client is required when extracting maps or icons (or set WOW_CLIENT)")
@@ -830,6 +1068,13 @@ def main():
                 casc, args.dbc_dir, args.out, dry_run=args.dry_run, force=args.force
             )
             print(f"maps:  {total} total, {written} written, {skipped} skipped, {failed} failed")
+
+        if run_dungeons:
+            total, written, skipped, failed = generate_dungeons(
+                casc, args.dbc_dir, args.out, args.listfile, args.data_dir,
+                dry_run=args.dry_run, force=args.force,
+            )
+            print(f"dungeons: {total} maps, {written} written, {skipped} skipped, {failed} failed")
 
         if run_icons:
             total, written, skipped, failed = generate_icons(

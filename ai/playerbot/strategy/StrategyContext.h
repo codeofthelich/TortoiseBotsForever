@@ -234,6 +234,11 @@ namespace ai
             creators["anub'rekhan"] = [](PlayerbotAI* ai) { return new AnubrekhanFightStrategy(ai); };
             creators["ossirian"] = [](PlayerbotAI* ai) { return new OssirianFightStrategy(ai); };
 
+            // Auto-CC markers are not assist target pickers: kept out of the
+            // sibling group (dps assist / dps aoe / tank assist) so adding
+            // "auto cc" never removes the bot's target-picking strategy.
+            creators["auto cc"] = [](PlayerbotAI* ai) { return new AutoCcStrategy(ai); };
+            creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };
         }
     };
 
@@ -260,7 +265,6 @@ namespace ai
             creators["dps assist"] = [](PlayerbotAI* ai) { return new DpsAssistStrategy(ai); };
             creators["dps aoe"] = [](PlayerbotAI* ai) { return new DpsAoeStrategy(ai); };
             creators["tank assist"] = [](PlayerbotAI* ai) { return new TankAssistStrategy(ai); };
-            creators["auto cc"] = [](PlayerbotAI* ai) { return new AutoCcStrategy(ai); };
         }
     };
 

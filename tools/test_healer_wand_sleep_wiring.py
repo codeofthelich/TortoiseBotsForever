@@ -56,7 +56,7 @@ class HealerWandSleepWiringTest(unittest.TestCase):
     def test_healer_stop_trigger_runs_every_tick(self):
         self.assertRegex(PRIEST_TRIG_HDR, r'Trigger\(ai, "healer wand not allowed", 1\)')
         fn = body(PRIEST_TRIG, "bool PriestHealerWandNotAllowedTrigger::IsActive()")
-        self.assertIn("WAND_SHOOT_CATEGORY", fn)
+        self.assertIn("WAND_SHOOT_SPELL_ID", fn)
         self.assertIn("IsGroupedHealer(ai)", fn)
         self.assertIn('!HealerWandAllowed(ai, AI_VALUE(Unit*, "current target"))', fn)
         self.assertNotIn("ProbeSpell", fn)

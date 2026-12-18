@@ -2,6 +2,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
 #include "PartyMemberToHeal.h"
+#include "AttackersValue.h"
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
 #include "playerbot/policy/raid/FankrissRaidPolicy.h"
 #include "playerbot/strategy/actions/PatchwerkSafety.h"
@@ -10,6 +11,7 @@
 #include "HealerCoverage.h"
 #include "playerbot/HealTargetPolicy.h"
 #include "playerbot/HealReachPolicy.h"
+#include "playerbot/policy/combat/LeaderFightJoinPolicy.h"
 #include "playerbot/HealerManaPolicy.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/BossTacticsMgr.h"
@@ -427,11 +429,28 @@ bool PartyMemberToHeal::Check(Unit* player)
         Player* member = static_cast<Player*>(player);
         if (member->IsBeingTeleported() || !DuelOpponentGuid(member).IsEmpty())
             return false;
+        // A member possessed by a damage-break charm (Baroness Anastari's Possess 17244) is the party's damage
+        // target, not a heal target: the boss restores its health itself when it lets go below the break line.
+        if (AttackersValue::CharmedAllyDamageBreakCharmed(member, bot))
+            return false;
     }
 
     // A hidden GM is never a spell target (see PartyMemberValue::Check).
     if (player->IsPlayer() && !player->IsVisible())
         return false;
+
+    Group* const group = bot->GetGroup();
+    Player* const master = ai->GetMaster();
+    bool const joinAllowed = ai::LeaderFightJoinAllowed(
+        ai->HasStrategy("stay", ai->GetState()), ai->HasStrategy("passive", ai->GetState()));
+    bool const leaderMasterOrTank = player == master ||
+        (group && group->GetLeaderGUID() == player->GetGUID()) ||
+        (player->IsPlayer() && ai->IsTank(static_cast<Player*>(player)));
+    bool const sameMapAndInstance = player->GetMapId() == bot->GetMapId() &&
+        player->GetInstanceId() == bot->GetInstanceId();
+    bool const inCombat = player->IsInCombat() || ai->IsStateActive(BotState::BOT_STATE_COMBAT);
+    maxDist = ai::HealTargetPickRange(maxDist, sPlayerbotAIConfig.reactDistance, sameMapAndInstance,
+        leaderMasterOrTank, inCombat, joinAllowed);
 
     if (sServerFacade.GetDistance2d(bot, player) > maxDist)
         return false;

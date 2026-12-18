@@ -3,6 +3,7 @@
 // converts a party that would overflow, queues the accepted roster and hires it two slots at a time through
 // the ordinary Hire(), so level, gear, fee, ledger and login stay single-sourced.
 #include "host/TbCoreGlue.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
@@ -107,9 +108,10 @@ uint32_t AvailableClassMask(Player* hirer)
     uint8_t const classes[] = { kHireClassWarrior, kHireClassPaladin, kHireClassHunter, kHireClassRogue,
         kHireClassPriest, kHireClassShaman, kHireClassMage, kHireClassWarlock, kHireClassDruid };
     for (uint8_t classId : classes)
-        for (uint32_t race = 1; race <= 11; ++race)
-            if (Player::TeamForRace(static_cast<uint8_t>(race)) == team &&
-                sObjectMgr->GetPlayerInfo(race, classId))
+        for (uint8_t race : TortoiseBots::world::kForeverRaces)
+            if (Player::TeamForRace(race) == team &&
+                sObjectMgr->GetPlayerInfo(race, classId) &&
+                TortoiseBots::world::IsForeverPair(race, classId))
             {
                 mask |= 1u << classId;
                 break;
@@ -233,10 +235,11 @@ void StepRaidJob(RaidJob& job, bool& finished, std::string& stopped, uint32_t& b
         if (!selection.race)
         {
             std::vector<uint8_t> pool;
-            for (uint32_t race = 1; race <= 11; ++race)
-                if (Player::TeamForRace(static_cast<uint8_t>(race)) == master->GetTeam() &&
-                    sObjectMgr->GetPlayerInfo(race, slot.classId))
-                    pool.push_back(static_cast<uint8_t>(race));
+            for (uint8_t race : TortoiseBots::world::kForeverRaces)
+                if (Player::TeamForRace(race) == master->GetTeam() &&
+                    sObjectMgr->GetPlayerInfo(race, slot.classId) &&
+                    TortoiseBots::world::IsForeverPair(race, slot.classId))
+                    pool.push_back(race);
             if (pool.empty())
             {
                 stopped = "no race of your faction can be a " + std::to_string(slot.classId) + ".";

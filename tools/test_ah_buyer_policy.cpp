@@ -23,9 +23,14 @@ int failures = 0;
 } while (0)
 } // namespace
 
+using ai::AhMarketTripCooldownActive;
+using ai::AhMarketTripFacts;
+using ai::AhMarketTripNeeded;
 using ai::BuyerTripAffordable;
 using ai::BuyerTripPhaseOpen;
 using ai::BuyerTripSameContinent;
+using ai::kAhMarketTripMinLevel;
+using ai::kAhMarketTripRepickWindowSec;
 using ai::kBuyerExamineCap;
 using ai::kBuyerProbeCap;
 using ai::kBuyerTripMinLevel;
@@ -72,6 +77,82 @@ int main()
     CHECK(BuyerTripSameContinent(1, true));
     CHECK(!BuyerTripSameContinent(0, false));
     CHECK(!BuyerTripSameContinent(1, false));
+
+    // Market trip need: a seller with loot and a deposit, or a level 10+ buyer with empty/white slots and spare gold.
+    AhMarketTripFacts base;
+    base.freePoolBot = true;
+    base.alive = true;
+    base.overworld = true;
+    base.auctionEnabled = true;
+    base.sameContinentHouse = true;
+    base.level = 25;
+    base.spendableCopper = kBuyerTripMinSpareCopper;
+    base.ahMoneyCopper = 100;
+    base.depositCopper = 50;
+    base.weakOrEmptySlots = 6;
+    base.sellableLootCount = 0;
+    CHECK(AhMarketTripNeeded(base));
+
+    // A seller with loot and no gold need for buying still travels to post.
+    AhMarketTripFacts seller = base;
+    seller.spendableCopper = 0;
+    seller.weakOrEmptySlots = 0;
+    seller.sellableLootCount = 2;
+    CHECK(AhMarketTripNeeded(seller));
+    seller.ahMoneyCopper = 49;
+    CHECK(!AhMarketTripNeeded(seller));
+    seller.ahMoneyCopper = 50;
+    seller.sellableLootCount = 0;
+    seller.weakOrEmptySlots = 1;
+    CHECK(!AhMarketTripNeeded(seller)); // no spare gold for the buyer leg
+
+    // Low level, vulnerable, grouped, busy, parked or cross-map bots stay home.
+    struct Block { bool AhMarketTripFacts::*field; bool value; char const* name; };
+    Block blocks[] = {
+        { &AhMarketTripFacts::freePoolBot, false, "not free" },
+        { &AhMarketTripFacts::hasRealPlayerMaster, true, "player master" },
+        { &AhMarketTripFacts::hired, true, "hired" },
+        { &AhMarketTripFacts::grouped, true, "grouped" },
+        { &AhMarketTripFacts::alive, false, "dead" },
+        { &AhMarketTripFacts::inCombat, true, "in combat" },
+        { &AhMarketTripFacts::inBattleground, true, "battleground" },
+        { &AhMarketTripFacts::inDungeon, true, "dungeon" },
+        { &AhMarketTripFacts::overworld, false, "not overworld" },
+        { &AhMarketTripFacts::auctionEnabled, false, "auction off" },
+        { &AhMarketTripFacts::parked, true, "parked" },
+        { &AhMarketTripFacts::sameContinentHouse, false, "no house on map" },
+    };
+    for (Block const& b : blocks)
+    {
+        AhMarketTripFacts in = base;
+        in.*(b.field) = b.value;
+        if (AhMarketTripNeeded(in))
+        {
+            std::cerr << "trip accepted with " << b.name << "\n";
+            ++failures;
+        }
+    }
+    AhMarketTripFacts low = base;
+    low.sellableLootCount = 1;
+    low.level = kAhMarketTripMinLevel - 1;
+    CHECK(!AhMarketTripNeeded(low));
+    low.level = kAhMarketTripMinLevel;
+    CHECK(AhMarketTripNeeded(low)); // sellers can travel from level 5
+    low.sellableLootCount = 0;
+    low.weakOrEmptySlots = 1;
+    CHECK(!AhMarketTripNeeded(low)); // buyer leg stays level 10+
+    low.level = 10;
+    CHECK(AhMarketTripNeeded(low));
+    AhMarketTripFacts noNeed = base;
+    noNeed.weakOrEmptySlots = 0;
+    CHECK(!AhMarketTripNeeded(noNeed));
+
+    // Per-bot rate limit on the shared trip stamp.
+    CHECK(kAhMarketTripRepickWindowSec == 600);
+    CHECK(!AhMarketTripCooldownActive(0, 1000));
+    CHECK(AhMarketTripCooldownActive(1000, 1000));
+    CHECK(AhMarketTripCooldownActive(1000, 1599));
+    CHECK(!AhMarketTripCooldownActive(1000, 1600));
 
     if (failures)
     {

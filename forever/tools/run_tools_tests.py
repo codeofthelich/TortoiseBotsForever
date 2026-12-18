@@ -98,8 +98,14 @@ def count_checks(kind, stdout_lines, output):
     return 0
 
 
+# Files that need more than the default per-file cap: test_plan_rows_forever.py rebuilds every plan and took 961 s
+# on a loaded build VM on 2026-12-17 (it was cut at 600 s twice in a final gate).
+SLOW_FILES = {"test_plan_rows_forever.py": 1800}
+
+
 def run_one(test_file, rerun=True, timeout=600):
     """Run one file from the repo root; a first failure is retried once."""
+    timeout = max(timeout, SLOW_FILES.get(os.path.basename(test_file.path), 0))
     argv = [sys.executable, "-m", "unittest", test_file.path] if test_file.kind == "unittest" \
         else [sys.executable, test_file.path]
     for attempt in (1, 2):

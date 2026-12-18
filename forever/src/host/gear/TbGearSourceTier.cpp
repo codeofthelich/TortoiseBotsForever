@@ -52,6 +52,8 @@ struct GearSourceIndex
 {
     bool initialized = false;
     std::unordered_map<uint32, GearSourceRecord> items;
+    std::unordered_set<uint32> pvpSets;
+    std::unordered_set<uint32> pvpItems; // PvP items even when they have no ordinary source
 };
 
 GearSourceIndex& Index()
@@ -77,6 +79,7 @@ struct BuildState
     std::unordered_map<uint32, bool> raidQuestMemo;
     std::unordered_map<uint32, bool> raidExclusiveMemo;
     std::unordered_set<uint32> pvpSets;
+    std::unordered_set<uint32> pvpItems; // extended-cost (honor/mark) vendor rows
 };
 
 void NoteSource(SourceTierMap& tiers, uint32 itemId, uint8 tier, BuildState& state, bool fromQuest = false)
@@ -357,11 +360,30 @@ uint8 QuestOnlyLevel(BuildState const& state, uint32 itemId)
     return static_cast<uint8>(std::min<uint32>(lowest, 255));
 }
 
+// Classic battleground reputation factions: Warsong Outriders, Silverwing Sentinels,
+// League of Arathor, The Defilers, Stormpike Guard, Frostwolf Clan.
+bool IsBattlegroundFaction(uint32 factionId)
+{
+    switch (factionId)
+    {
+        case 509:
+        case 510:
+        case 729:
+        case 730:
+        case 889:
+        case 890:
+            return true;
+        default:
+            return false;
+    }
+}
+
 void BuildIndex()
 {
     auto const started = std::chrono::steady_clock::now();
     GearSourceIndex& index = Index();
     index.items.clear();
+    index.pvpItems.clear();
 
     BuildState state;
 
@@ -388,12 +410,16 @@ void BuildIndex()
             for (uint32 slot = 0; slot < vendor->GetItemCount(); ++slot)
                 if (VendorItem const* vendorItem = vendor->GetItem(slot))
                     if (uint32 const itemId = vendorItem->item)
+                    {
                         if (vendorItem->Type == ITEM_VENDOR_TYPE_ITEM && vendorItem->ExtendedCost == 0 &&
                             vendorItem->PlayerConditionId == 0)
                         {
                             NoteSource(state.sourceTier, itemId, GEAR_SOURCE_TIER_BASE, state);
                             state.vendored.insert(itemId);
                         }
+                        if (vendorItem->ExtendedCost != 0)
+                            state.pvpItems.insert(itemId);
+                    }
 
         CreatureDifficulty const* difficulty = info.GetDifficulty(DIFFICULTY_NONE);
         if (!difficulty)
@@ -520,6 +546,13 @@ void BuildIndex()
         if (proto.GetClass() != ITEM_CLASS_WEAPON && proto.GetClass() != ITEM_CLASS_ARMOR)
             continue;
 
+        bool const pvp = proto.HasFlag(ITEM_FLAG_NO_DISENCHANT) ||
+            (proto.GetItemSet() != 0 && state.pvpSets.contains(proto.GetItemSet())) ||
+            state.pvpItems.contains(itemId) ||
+            IsBattlegroundFaction(proto.GetRequiredReputationFaction());
+        if (pvp)
+            index.pvpItems.insert(itemId);
+
         auto tier = state.sourceTier.find(itemId);
         if (tier == state.sourceTier.end())
         {
@@ -531,8 +564,7 @@ void BuildIndex()
         record.tier = tier->second;
         record.reputationGated = proto.GetRequiredReputationFaction() != 0 || proto.GetRequiredReputationRank() != 0 ||
             state.repGatedQuestItems.contains(itemId) || state.repGatedProducts.contains(itemId);
-        record.pvp = proto.HasFlag(ITEM_FLAG_NO_DISENCHANT) ||
-            (proto.GetItemSet() != 0 && state.pvpSets.contains(proto.GetItemSet()));
+        record.pvp = pvp;
         char const* const name = proto.GetName(LOCALE_enUS);
         bool const holiday = proto.GetHolidayID() != 0;
         record.retired = proto.HasFlag(ITEM_FLAG_DEPRECATED) || (name && GearNameLooksRetired(name)) || holiday;
@@ -553,6 +585,7 @@ void BuildIndex()
         index.items.emplace(itemId, record);
     }
 
+    index.pvpSets = std::move(state.pvpSets);
     index.initialized = true;
     auto const elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started).count();
@@ -600,6 +633,34 @@ bool SourceGateAllows(uint32 itemId)
     // no flags (there is nothing to classify).
     return GearSourceGateAllows(facts, int32(config.randomGearMaxSourceTier),
         config.randomGearAllowReputation, config.randomGearAllowPvP);
+}
+
+bool GearItemIsPvp(uint32 itemId)
+{
+    if (!itemId)
+        return false;
+    if (!Index().initialized)
+        BuildIndex();
+    auto const found = Index().items.find(itemId);
+    if (found != Index().items.end())
+        return found->second.pvp;
+    if (Index().pvpItems.contains(itemId))
+        return true;
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+    if (!proto)
+        return false;
+    return proto->HasFlag(ITEM_FLAG_NO_DISENCHANT) ||
+        (proto->GetItemSet() != 0 && Index().pvpSets.contains(proto->GetItemSet()));
+}
+
+bool GearItemIsRaid(uint32 itemId)
+{
+    if (!itemId)
+        return false;
+    if (!Index().initialized)
+        BuildIndex();
+    auto const found = Index().items.find(itemId);
+    return found != Index().items.end() && found->second.tier == GEAR_SOURCE_TIER_RAID;
 }
 
 bool SourceGateAllowsAtLevel(uint32 itemId, uint32 botLevel)

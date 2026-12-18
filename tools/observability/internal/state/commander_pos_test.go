@@ -13,16 +13,20 @@ func posCommanders(session, tsMs int64) *model.CommandersPayload {
 	p.TSMs = tsMs
 	p.Commanders[0].MobsMap = 209
 	p.Commanders[0].Bots = []model.CommanderBot{{Name: "Lead", GUID: 7, Lead: true, MapID: 209, X: 1, Y: 2, HP: 10, MaxHP: 20, Alive: true}}
-	p.Commanders[0].Mobs = []model.CommanderMob{{ID: "100", Name: "Wolf", HP: 90, X: 5, Y: 6, Reaction: "h"}}
+	reportZ := 8.5
+	p.Commanders[0].Mobs = []model.CommanderMob{{ID: "100", Name: "Wolf", HP: 90, X: 5, Y: 6, Z: &reportZ, Reaction: "h"}}
+	p.Commanders[0].Owned = []model.CommanderOwned{{ID: "200", Owner: 7, Entry: 416, Name: "Imp", Kind: "p", HP: 80, X: 1, Y: 2, Z: 3, O: 0.5}}
 	return p
 }
 
 func posPayload(session, tsMs int64) *model.CommanderPosPayload {
+	posZ := 9.5
 	return &model.CommanderPosPayload{
 		V: 12, FMT: 1, Session: uint64(session), TSMs: tsMs, Type: "COMMANDER_POS", Commander: "Zfmagea",
 		Combat: true,
 		Bots:   []model.PosBot{{G: 7, M: 209, X: 9, Y: 8, Z: 1, O: 2, HP: 5, MHP: 20, A: 1}},
-		Mobs:   []model.PosMob{{ID: "100", X: 6, Y: 7, HP: 50, V: "7"}},
+		Mobs:   []model.PosMob{{ID: "100", X: 6, Y: 7, Z: &posZ, HP: 50, V: "7"}},
+		Owned:  []model.PosOwned{{ID: "200", X: 4, Y: 5, Z: 6, O: 1.5, HP: 70}},
 	}
 }
 
@@ -35,7 +39,7 @@ func TestPosMergesByGuid(t *testing.T) {
 	if !ok {
 		t.Fatal("pos refused")
 	}
-	if frame.Commander != "Zfmagea" || frame.TSMs != 6000 || !frame.Combat || len(frame.Bots) != 1 || len(frame.Mobs) != 1 {
+	if frame.Commander != "Zfmagea" || frame.TSMs != 6000 || !frame.Combat || len(frame.Bots) != 1 || len(frame.Mobs) != 1 || len(frame.Owned) != 1 {
 		t.Fatalf("frame: %+v", frame)
 	}
 	v := s.Commanders()
@@ -44,21 +48,26 @@ func TestPosMergesByGuid(t *testing.T) {
 		t.Fatalf("bot: %+v", b)
 	}
 	m := v.Commanders[0].Mobs[0]
-	if m.X != 6 || m.Y != 7 || m.HP != 50 || m.Victim != "7" {
+	if m.X != 6 || m.Y != 7 || m.Z == nil || *m.Z != 9.5 || m.HP != 50 || m.Victim != "7" {
 		t.Fatalf("mob: %+v", m)
+	}
+	o := v.Commanders[0].Owned[0]
+	if o.X != 4 || o.Y != 5 || o.Z != 6 || o.O != 1.5 || o.HP != 70 || o.Owner != 7 || o.Name != "Imp" || o.Kind != "p" {
+		t.Fatalf("owned: %+v", o)
 	}
 	// An unknown guid or id in the same datagram is ignored, and a dead flag
 	// turns the bot dead.
 	next := posPayload(5, 7000)
 	next.Bots = append(next.Bots, model.PosBot{G: 999, X: 100, Y: 100})
 	next.Mobs = append(next.Mobs, model.PosMob{ID: "999", X: 100, Y: 100})
+	next.Owned = append(next.Owned, model.PosOwned{ID: "999", X: 100, Y: 100})
 	next.Bots[0].A = 0
 	next.Bots[0].HP = 0
 	if _, ok := s.ApplyCommanderPos(next); !ok {
 		t.Fatal("second pos refused")
 	}
 	v = s.Commanders()
-	if len(v.Commanders[0].Bots) != 1 || len(v.Commanders[0].Mobs) != 1 {
+	if len(v.Commanders[0].Bots) != 1 || len(v.Commanders[0].Mobs) != 1 || len(v.Commanders[0].Owned) != 1 {
 		t.Fatalf("unknown units were added: %+v", v.Commanders[0])
 	}
 	if b := v.Commanders[0].Bots[0]; b.Alive || b.HP != 0 || b.X != 9 {
@@ -126,8 +135,9 @@ func TestPosDoesNotMutateHandedOutView(t *testing.T) {
 	// show an in-place change of the shared slice.
 	b := before.Commanders[0].Bots[0]
 	m := before.Commanders[0].Mobs[0]
-	if b.X != 1 || b.Y != 2 || b.HP != 10 || m.X != 5 || m.Y != 6 || m.HP != 90 {
-		t.Fatalf("an earlier view changed: bot %+v mob %+v", b, m)
+	o := before.Commanders[0].Owned[0]
+	if b.X != 1 || b.Y != 2 || b.HP != 10 || m.X != 5 || m.Y != 6 || m.Z == nil || *m.Z != 8.5 || m.HP != 90 || o.X != 1 || o.Y != 2 || o.HP != 80 {
+		t.Fatalf("an earlier view changed: bot %+v mob %+v owned %+v", b, m, o)
 	}
 	after := s.Commanders()
 	if a := after.Commanders[0].Bots[0]; a.X != 9 {
@@ -160,22 +170,43 @@ func TestPosMergesFacing(t *testing.T) {
 	if m := before.Commanders[0].Mobs[0]; m.O == nil || *m.O != facing {
 		t.Fatalf("the earlier view changed: %+v", m.O)
 	}
-	// A frame without the field keeps the standing facing (the field is additive: an older module sends none).
+	// A frame without the field keeps the standing facing and height (the fields are additive: an older module sends none).
 	plain := posPayload(5, 7000)
+	plain.Mobs[0].Z = nil
 	if _, ok := s.ApplyCommanderPos(plain); !ok {
 		t.Fatal("second pos refused")
 	}
-	if m := s.Commanders().Commanders[0].Mobs[0]; m.O == nil || *m.O != turned {
-		t.Fatalf("a frame without o cleared the facing: %+v", m.O)
+	if m := s.Commanders().Commanders[0].Mobs[0]; m.O == nil || *m.O != turned || m.Z == nil || *m.Z != 9.5 {
+		t.Fatalf("a frame without o/z cleared them: %+v", m)
 	}
-	// A facing of 0 is a direction: it is merged like any other.
+	// A facing or height of 0 is a real value: it is merged like any other.
 	pos = posPayload(5, 8000)
 	zero := 0.0
 	pos.Mobs[0].O = &zero
+	pos.Mobs[0].Z = &zero
 	if _, ok := s.ApplyCommanderPos(pos); !ok {
 		t.Fatal("third pos refused")
 	}
-	if m := s.Commanders().Commanders[0].Mobs[0]; m.O == nil || *m.O != 0 {
-		t.Fatalf("a facing of 0 was dropped: %+v", m.O)
+	if m := s.Commanders().Commanders[0].Mobs[0]; m.O == nil || *m.O != 0 || m.Z == nil || *m.Z != 0 {
+		t.Fatalf("a facing/height of 0 was dropped: %+v", m)
+	}
+}
+
+// The position report's percent keeps a mob's real current health in step with its reported maximum.
+func TestPosUpdatesMobRealHealth(t *testing.T) {
+	s := newTestStore(newClock())
+	report := posCommanders(5, 5000)
+	maxHP, curHP := uint32(120000), uint32(108000)
+	report.Commanders[0].Mobs[0].MaxHP, report.Commanders[0].Mobs[0].CurHP = &maxHP, &curHP
+	if !s.ApplyCommanders(report) {
+		t.Fatal("COMMANDERS refused")
+	}
+	if _, ok := s.ApplyCommanderPos(posPayload(5, 6000)); !ok {
+		t.Fatal("pos refused")
+	}
+	// posPayload reports 50% health.
+	m := s.Commanders().Commanders[0].Mobs[0]
+	if m.HP != 50 || m.MaxHP == nil || *m.MaxHP != 120000 || m.CurHP == nil || *m.CurHP != 60000 {
+		t.Fatalf("mob real health not updated from percent: %+v", m)
 	}
 }

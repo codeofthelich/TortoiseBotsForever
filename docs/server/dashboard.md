@@ -52,11 +52,14 @@ All keys live in `worldserver.conf.d/tortoisebots.conf`:
 | `TortoiseBots.Dashboard.IntervalMs` | 2000 | How often the roster is sent (at least 500). |
 | `TortoiseBots.Dashboard.ItemsFile`, `UiMapsFile`, `SpellsFile`, `TalentsFile`, `NamesFile` | empty | Where the module writes the data tables the daemon reads. Empty = `<LogsDir>/tortoisebots-*.json`. The auto-start passes `ItemsFile` and `UiMapsFile` as the daemon's `-items-file` and `-uimaps-file`; a hand-started daemon needs those flags (or a `-data-dir` holding files with the default names). |
 | `TortoiseBots.Dashboard.Runs` | 1 | Send dungeon runs to the Commanders tab. Engine build only, and only while the dashboard is enabled. |
+| `TortoiseBots.Dashboard.LiveHits` | 1 | Send aggregated damage and healing hit events on the live fight stream (`COMBAT_EVENTS`). Engine build only. 0 turns them off. |
 | `TortoiseBots.Dashboard.RunSummaryDir` | empty | Folder for `<run>.summary.json` files (Dungeon runs tab). Empty = no summary files. |
 | `TortoiseBots.Dashboard.Behaviour` | 1 | Count bot deaths, trips and item uses next to the players' published shares for the Server tab. Engine build only. In memory, no database; lost on restart. 0 stops counting and hides the panels. |
 | `TortoiseBots.Dashboard.TraceDir` | empty | Folder for a summary of every dungeon or raid run with bots. Empty = `<LogsDir>/runs`. |
 
 Point the daemon's `-trace-dir` (`TBDASH_TRACE_DIR`) at the same folder when you start it by hand.
+
+The live fight stream (`COMBAT_EVENTS`) carries a `hit` event for floating combat numbers when `TortoiseBots.Dashboard.LiveHits = 1`: sources are the group's bots, the commander binding's real player, and hostile units hitting a member; `h` separates healing from damage, `c` flags any merged crit, `s`/`sid`/`sc` name the biggest single hit's spell and school, and `hn` counts the hits merged per source, target and heal flag during the 100 ms drain. At most 48 hit events go out per group per drain (the biggest totals stay), and hits are live-only: they are never written into the finished `COMBAT_FIGHT` record.
 
 ForeverCore's shipped `LogsDir` is empty, which means its working folder. The module's files follow it: `dashboard.log`, `tortoisebots-*.json` and `runs/` land beside `worldserver` then, and a non-empty `LogsDir` puts them in that folder.
 
@@ -222,7 +225,7 @@ Query parameters:
 
 The answer carries `map`, `instance` (when asked), the roster `seq`, `updated_at`, `age_ms`, `refresh_ms` (the observed gap between the last two cycles), `stale` (older than the roster's 8 s TTL), `total` (matching units before the cap), `limit`, `truncated` and `rows`. One row holds `guid`, `name`, `player`, `kind`, `class`, `role`, `level`, `group`, `hp`, `max_hp`, `x`, `y`, `z`, `o` (facing in radians, 0 = +x north), `target`, `state`, `subgroup` and `instance`.
 
-The cap keeps the lowest guids, so the same units stay in the scene between polls instead of reshuffling; `total`/`truncated` say what did not fit. Poll no faster than `refresh_ms` once it is known, and skip a cycle whose `seq` did not change. The dashboard page does not draw a 3D scene yet; this is the contract the agent's viewer embeds against.
+The cap keeps the lowest guids, so the same units stay in the scene between polls instead of reshuffling; `total`/`truncated` say what did not fit. Poll no faster than `refresh_ms` once it is known, and skip a cycle whose `seq` did not change. The dashboard's own 3D fight view (below) reads a richer feed; this one stays the light contract other viewers embed against.
 
 ```bash
 # log in with a GM game account (rank 2 or higher), then read one map
@@ -234,6 +237,30 @@ curl -s -b /tmp/tbdash.cookies \
 ```
 
 The module serves no scene geometry yet. The server has the navigation-mesh files, but they are binary triangle tiles meant for pathfinding, and turning them into a walkable surface is not a cheap read of the roster; the viewer builds its own scene from the agent's mesh instead. Real walls and textures stay the optional client-file stage.
+
+### 3D fight view
+
+The header's **3D fight view** button opens `/static/view3d/index.html` (same GM login): a live 3D view of one party in a dungeon, built for following a fight from the browser. It draws the party, the creatures near it and the ground, and over them:
+
+- a party frame (health, mana, role, the spell being cast with its bar, buffs and debuffs), a boss or target card with its cast bar and its target, a fight timer, a boss timeline of the casts of bosses and elites;
+- floating numbers of damage and healing on the units, a combat log with filters (damage, heals, casts, deaths), and a damage meter in the style of the game's meter add-ons: damage, DPS, healing, damage taken and deaths over the whole fight or the last 10 s, with each member's spells on a click;
+- the run of a `.bot run` party: a card with the plan, the step and what it does, and a dashed route to the current step in gold and the next two steps. Numbered pins stand on small rings. A skull marks the next boss even when it is farther ahead;
+- the real shape of the place when the agent dashboard reads the server's vmaps (`GET /api/view3d/vmap`, forwarded like the ground): walls, floors, columns and stairs of the dungeon as an untextured model, cut above the party's floor; without them the navmesh is drawn;
+- two looks (Blueprint: the walkable ground as glass plates with outlines, levels and their connectors; Stone: shaded ground and walls) and four cameras (auto-frame, third person, free, top-down). The manual of the agent repository's component lists the keys.
+
+Each pin starts at its plan step’s world height (`z`, including zero). When ground loads, the view snaps the pin to the nearest walkable floor around that height. If no floor is found, the pin keeps its planned height. Older senders omit `z`, so the view estimates those steps from the party’s floor.
+
+Units are simple figures (base in the role colour, body in the class colour); no game client is needed.
+
+**What it needs.** The fight data comes from the bound group of a commander (`.bot commander bind ...`), so a party is shown with its combat data only while a player commands it:
+
+| Setting | Why |
+| :--- | :--- |
+| `AiPlayerbot.CombatMonitor = 1` (in `aiplayerbot.conf`) | The live fight stream (`COMBAT_EVENTS`): start, engage, casts of bosses and elites, deaths and the meters' window. Off by default. |
+| `TortoiseBots.Dashboard.LiveHits = 1` (default) | Adds `hit` rows to that stream: the damage and the healing of the bound group and of the creatures on it, merged per source, target and 100 ms (at most 48 per drain, the biggest kept). They feed the floating numbers, the log and the meters; they are never written to the finished fight. |
+| `-view3d-agent-url` / `TBDASH_VIEW3D_AGENT_URL` | The URL of a forever-agent dashboard started with the server's navmesh (`forever-agent dashboard --mmaps-dir <server>/data/mmaps --mmaps-format forever`). The ground (`/api/view3d/scene`) and the scene files are forwarded there: this dashboard reads no navmesh itself. Without it the units stand on an empty grid. |
+
+**Feed.** `GET /api/view3d/live?id=<agent>` answers one frame: `state`, `map`, `focus`, `units` (id, name, kind `agent`/`party`/`hostile`/`neutral`/`pet`, position, facing, health, the cast with `cast_info` {`id`, `name`, `left_ms`, `total_ms`, `target`, `cend_ms`, `channel`} (party bots carry the same cast fields from `cid`/`cleft`/`ctot`/`ctgt`), `role` (`tank`/`heal`/`dps`, or explicitly `""` when unknown: a real-player commander has no role), `rank`, `auras` (duplicates merged per spell id with summed stacks and the longest time left), `dps`/`hps`, and `z_approx` for a creature whose height the feed does not know: the view puts it on the ground (a mob with the module's `z` carries its real height and no `z_approx`; a hostile mob with `mhp`/`chp` carries its real `hp`/`max_hp`, else `hp` percent and `max_hp` 100); the fight name follows the current pull's engaged boss or trash pack lead from the fight header's `boss_name` (the plan leg is only a fallback when the header names none), and whole-fight and 10 s fallback meters include every bound member with zero rows; an owned pet, totem or guardian has kind `pet`, `owner` (the owner's frame id, guid counter as a string), `summon` (`pet`/`totem`/`guardian`), its owner's class for colour, its real height (no `z_approx`) and `hp` percent with `max_hp` 100, with positions kept fresh by `COMMANDER_POS` between reports; hit rows name a pet by the low 32 bits of its key and resolve to the pet, its damage shows on the pet in the log while the meter counts it on the owner), `events` (the newest 120 of the live fight: `t`, `kind` `damage`/`heal`/`start`/`engage`/`cast`/`death`/..., `src`, `dst`, `spell`, `amount`, `crit`, `school`, `hits`, `text`), `meters` (`window_s` and per member `dps`/`hps`; the module's window, or the sum of the frame's hit events of the last 10 s between two of its reports; and `fight`: per member `damage`, `healing`, `taken`, `deaths`, `dps`/`hps` over the fight and the biggest spells `dmg_spells`/`heal_spells` [{`spell`, `school`, `amount`, `hits`, `crits`}], summed from every hit row as it arrives, so a fight longer than the event log is still whole), `fight` (`name`, `started_ms`, `fight_ms`, `state`) and `run` (`plan`, `state`, `step`, `steps`, `kind`, `phase`, `note` and `plan_steps` [{`i`, `k`, `x`, `y`, `z`, `r`, `e`, `n`}]). The ids in `events` and in a creature's `target` are the frame's unit ids: a creature is named by its whole key, a player by its guid. The agent list `GET /api/state` names the frames (`m<map>i<instance>g<guid>` follows one character). The full format is the component's data-format page in the agent repository.
 
 ### Dungeons and raids
 

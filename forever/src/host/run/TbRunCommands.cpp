@@ -485,10 +485,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // to the step that starts it. Every step strictly before that index is the prekill's, and the start step's own units
         // are never touched, whatever the raw `before <N>` word says.
         std::size_t const beforeStep = check.fromStep;
-        // A prekill changes its own instance (the packs, bosses and doors of the instance it stands in), so a run in
-        // another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start,
-        // whether or not its leader still stands there (a paused run whose leader stepped out resumes there), and the one
-        // its leader stands in now; a run whose leader is out of the world cannot say where it stands: it blocks.
+        // A dungeon run is going anywhere on the server: its tick reads packs and instances, and a kill under it is a
+        // change no run made. A test setup waits for it to end (the simplest rule that cannot be wrong).
         for (RunRec const* rec : All())
         {
             Player const* const other = ObjectAccessor::FindPlayer(rec->leader);
@@ -609,7 +607,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 protectedPoints.push_back({ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ() });
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
-        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;
+        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        uint32 poolStandIns = 0, pooledOut = 0;
         std::set<uint32> usedStandIns;
         PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)

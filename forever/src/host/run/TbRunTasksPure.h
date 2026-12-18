@@ -30,6 +30,53 @@ namespace tasks
 {
 namespace RC = ::TortoiseBots::RemoteCommander;
 
+// Validate the complete roster before the first click. The policy keeps
+// these same sorted player IDs for the eventual landing proof.
+template<class Member, class Identify, class Click>
+std::uint32_t ClickPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+    Identify identify, Click click)
+{
+    std::vector<std::uint64_t> ids;
+    for (auto bot : bots)
+        ids.push_back(identify(bot));
+    std::sort(ids.begin(), ids.end());
+    if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end())
+        return 0;
+    std::uint32_t sent = 0;
+    for (auto bot : bots)
+    {
+        if (!click(bot))
+            break;
+        ++sent;
+    }
+    return sent;
+}
+
+// Check the whole roster and all refusal conditions before moving anyone. Keep
+// the lead available to the regular bring path until all followers have started.
+// A nonzero dispatch is outstanding until the policy observes every landing.
+template<class Member, class Identify, class Ready, class Send>
+std::uint32_t BringPortalParty(std::vector<std::uint64_t> const& expected, std::vector<Member> const& bots,
+    Member lead, Identify identify, Ready ready, Send send)
+{
+    std::vector<std::uint64_t> ids;
+    for (auto bot : bots)
+        ids.push_back(identify(bot));
+    std::sort(ids.begin(), ids.end());
+    if (ids.empty() || !ids.front() || ids != expected || std::adjacent_find(ids.begin(), ids.end()) != ids.end() ||
+        std::count(bots.begin(), bots.end(), lead) != 1 || !std::all_of(bots.begin(), bots.end(), ready))
+        return 0;
+    std::uint32_t sent = 0;
+    for (auto bot : bots)
+        if (bot != lead)
+        {
+            if (!send(bot))
+                return sent;
+            ++sent;
+        }
+    return sent + (send(lead) ? 1u : 0u);
+}
+
 // ---- the numbers ----
 constexpr float kEntrySearchYd = 5.0f;          // spec 7: a plan row names an object by entry and point; a spawn farther than this from the point is not "it" (never another one of the entry)
 constexpr float kCorpseRangeYd = 5.0f;          // a corpse is looted from this close (the core accepts 30: AELootCreatureCheck::LootDistance, LootHandler.cpp:45)
@@ -99,6 +146,7 @@ struct TaskOrder
     int threshold = 0;
     bool hasThreshold = false;
     GossipOrder::Request gossip;    // gossip: the NPC's entry, the bot and the menu line (index or text; both empty = list the menu)
+    std::string sourceOrder;        // the raw order text this task was parsed from (read back to tell whose task answer it is)
 };
 
 // Convert a ForeverCore GossipOptionNpc value to GossipOrder::Option. On this core a DATABASE menu item is added with sender = the menu id and action = the
@@ -319,6 +367,39 @@ inline int PolicyLootMethod(uint32_t coreMethod)
     }
 }
 
+// The free-for-all detour's saved method is put back only while the group still runs free-for-all: a method a
+// player chose since (or one already put back) is never overwritten, the saved state is dropped instead.
+inline bool LootRestoreStillFfa(int coreMethod)
+{
+    return PolicyLootMethod(static_cast<uint32_t>(coreMethod)) == RC::kLootFfa;
+}
+
+// Saved detour state belongs strictly to `savedGroup`: if the holder currently has no group, wait; if the group
+// changed (including stale-record retries in a different FFA party) or is no longer FFA, drop it without touching
+// the current party's settings.
+enum class LootRestoreCheck : std::uint8_t
+{
+    WaitNoGroup = 0,
+    ClearDrop,
+    Restore,
+};
+
+inline LootRestoreCheck JudgeLootRestore(std::uint64_t savedGroup, std::uint64_t currentGroup, int coreMethod)
+{
+    if (!currentGroup)
+        return LootRestoreCheck::WaitNoGroup;
+    if (!savedGroup || currentGroup != savedGroup || !LootRestoreStillFfa(coreMethod))
+        return LootRestoreCheck::ClearDrop;
+    return LootRestoreCheck::Restore;
+}
+
+// A refused restore is retried on paused ticks; its log line is throttled to the first refusal and then one per interval.
+constexpr uint32_t kLootRestoreRefusedLogMs = 30000;
+inline bool LootRestoreLogDue(uint32_t nowMs, uint32_t lastMs)
+{
+    return lastMs == 0 || static_cast<uint32_t>(nowMs - lastMs) >= kLootRestoreRefusedLogMs;
+}
+
 // The loot method a run may go on with (packages C9 and O9): group loot and need-before-greed, at the start and for the whole run (the table both gates
 // read, TbRollMethodsPure.h). Others are named, so the supervisor can set it back. A method changed under a running run leaves a chest or corpse to rules
 // the policy does not know (rolls it cannot vote, items to chance), so the run pauses and no loot or object act starts until it is group loot or
@@ -421,6 +502,7 @@ struct TaskRec
     uint32_t actTries = 0;
     uint32_t rewalks = 0;           // Buy/Quest/Gossip: walks sent after the NPC left interaction range
     uint32_t baseline = 0;          // the packed state of the object when the act began (Open on a door or lever)
+    uint32_t atPointMs = 0;
     uint32_t sinceWalkOrderMs = kWalkReorderMs;   // the first look sends the bot (or finds it in range)
     uint32_t walkOrders = 0;
     uint32_t totalMs = 0;
@@ -482,7 +564,12 @@ inline RC::TaskKind ToRcKind(Kind kind)
     return RC::TaskKind::Open;
 }
 
-inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, float startDistance, bool scriptUse = false)
+constexpr float kItemPointReach = 2.0f;
+// Area effects such as Ritual Circle are refreshed once per second.
+constexpr uint32_t kItemPointSettleMs = 1250;
+
+inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, float startDistance, bool scriptUse = false,
+    bool useAtPoint = false)
 {
     TaskRec r;
     r.scriptUse = scriptUse;
@@ -490,9 +577,9 @@ inline TaskRec MakeRec(Kind kind, bool lootLike, bool corpse, uint32_t itemId, f
     r.lootLike = lootLike;
     r.corpse = corpse;
     r.itemId = itemId;
-    // A use from the bags has nothing to walk to: the cast starts where the bot stands (an item's own target, if any, is
+    // An ordinary bag use has nothing to walk to: the cast starts where the bot stands (an item's own target, if any, is
     // the item or the caster), and a fight does not end it (RC::MakeInPlaceTask).
-    r.state = kind == Kind::Use ? RC::MakeInPlaceTask(ToRcKind(kind))
+    r.state = kind == Kind::Use && !useAtPoint ? RC::MakeInPlaceTask(ToRcKind(kind))
                                 : RC::MakeTask(ToRcKind(kind), startDistance, true, lootLike);
     return r;
 }
@@ -608,7 +695,20 @@ inline Step Advance(TaskRec& r, Obs const& o, uint32_t diffMs)
     if (r.kind == Kind::Use && !o.hostBot)
         return Failed(RC::kCodeUnavailable, "An item use runs on a bot, never on a player's character.");
 
+    if (r.kind == Kind::Use && r.state.walks && r.state.stage == RC::TaskStage::Act && !r.actStarted && !o.inRange)
+        return Failed(RC::kCodeUnreachable, "The carrier left the item use point before casting.");
+
     r.totalMs += diffMs;
+    if (r.kind == Kind::Use && r.state.walks && r.state.stage == RC::TaskStage::Walk)
+    {
+        r.atPointMs = o.inRange && !o.moving ? r.atPointMs + diffMs : 0;
+        if (o.inRange && o.botAvailable && !o.inCombat && r.atPointMs < kItemPointSettleMs)
+        {
+            if (r.totalMs >= kTaskCapMs)
+                return Failed(RC::kCodeTimeout, "The carrier could not settle at the item use point.");
+            return Step{};
+        }
+    }
     if (r.lootLike && o.openingCastActive)
         r.castSeen = true;
     if (r.actStarted)
@@ -785,6 +885,23 @@ inline std::string GossipNpcWhereText(std::string const& name, uint32_t entry, b
         return std::string(" Instance script: ") + where + ".";
     std::string const respawn = respawnInS > 0 ? " and respawns in " + std::to_string(respawnInS) + " s (spawn timer)." : " (no respawn timer).";
     return std::string(" A dead one: ") + where + respawn;
+}
+
+// Ownership check shared by BeginTask and Look for run tasks: a bot-led run binds followers to the lead bot,
+// whereas a player-led run leaves every bot commanded by the human and keeps accepted followers in `bound`.
+inline bool RunTaskBotOwned(bool playerLed, bool isLead, bool inAcceptedRoster, bool commanderMatches)
+{
+    if (!playerLed)
+        return isLead || commanderMatches;
+    return commanderMatches && (isLead || inAcceptedRoster);
+}
+
+// Pure match for retiring a single in-flight run task (such as an abandoned loot-ahead order) without
+// cancelling unrelated bot tasks.
+inline bool MatchesTaskCancel(std::string const& taskBotName, std::string const& taskOrder,
+    std::string const& wantBotName, std::string const& wantOrder)
+{
+    return !wantBotName.empty() && !wantOrder.empty() && taskBotName == wantBotName && taskOrder == wantOrder;
 }
 
 // ---- the answers ----

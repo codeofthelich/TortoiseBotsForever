@@ -36,12 +36,14 @@
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Pet.h"
 #include "Player.h"
 #include "Spell.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "TemporarySummon.h"
 #include "ThreatManager.h"
 #include "TypeContainerVisitor.h"
 #include "Unit.h"
@@ -393,6 +395,7 @@ struct WatchedBinding
     uint32 leadGuid = 0;
     std::vector<uint32> bots;      // guid counters, the lead first
     std::vector<ObjectGuid> mobs;  // the units of the last full report (guids, never pointers), resolved by the position clock
+    std::vector<ObjectGuid> owned; // the owned units of the last full report, resolved by the position clock
     bool combat = false;
 };
 
@@ -574,6 +577,17 @@ void FillBotDebuffs(Player* bot, CT::BotExtra& extra, std::unordered_set<uint32>
     extra.mc = bot->IsCharmed();
 }
 
+bool OwnedByMember(Unit* unit, ObjectGuid memberGuid)
+{
+    if (!unit)
+        return false;
+    if (unit->GetOwnerGUID() == memberGuid || unit->GetCharmerOrOwnerGUID() == memberGuid)
+        return true;
+    if (TempSummon* summon = unit->ToTempSummon())
+        return summon->GetSummonerGUID() == memberGuid;
+    return false;
+}
+
 // One hostile near the lead as the card's mob row, or null when the sweep's unit left the world meanwhile.
 bool FillMob(Player* lead, Unit* unit, CT::MobInfo& mob)
 {
@@ -583,8 +597,11 @@ bool FillMob(Player* lead, Unit* unit, CT::MobInfo& mob)
     mob.entry = unit->GetEntry();
     mob.name = unit->GetName();
     mob.hpPct = uint32(unit->GetHealthPct());
+    mob.hp = uint32(unit->GetHealth());
+    mob.maxHp = uint32(unit->GetMaxHealth());
     mob.x = unit->GetPositionX();
     mob.y = unit->GetPositionY();
+    mob.z = unit->GetPositionZ();
     if (Unit* victim = unit->GetVictim())
         mob.victim = RawOf(victim->GetGUID());
     mob.reaction = lead->IsHostileTo(unit) ? 'h' : lead->IsFriendlyTo(unit) ? 'f' : 'n';
@@ -653,6 +670,85 @@ void FillBosses(Player* lead, CT::BindingInfo& binding)
         }
         binding.bosses.push_back(boss.info);
         binding.bosses.back().state = kills.Apply(instanceId, boss.info.entry, FD::BossState(state, encounterDone), now);
+    }
+}
+
+// The pets, totems and other summons of the binding's members: field reads over each member's pet, controlled
+// list and summon slots (O(members), no world scan), kept in the lead's map and capped per binding.
+void FillOwned(Player* lead, CT::BindingInfo& binding, WatchedBinding& watch)
+{
+    Map* map = lead->GetMap();
+    if (!map)
+        return;
+    binding.ownedReported = true;
+    binding.owned.clear();
+    watch.owned.clear();
+    std::vector<Player*> members;
+    std::unordered_set<uint32> seenMembers;
+    auto addMember = [&](uint32 guidLow)
+    {
+        if (!guidLow || !seenMembers.insert(guidLow).second)
+            return;
+        if (Player* player = InWorld(PlayerGuid(guidLow)); player && player->GetMap() == map)
+            members.push_back(player);
+    };
+    if (binding.commanderGuid)
+        addMember(binding.commanderGuid);
+    for (CT::BotInfo const& bot : binding.bots)
+        addMember(uint32(bot.guid));
+    for (Player* member : members)
+    {
+        if (binding.owned.size() >= CT::kMaxOwnedPerBinding)
+            break;
+        ObjectGuid const memberGuid = member->GetGUID();
+        uint32 const owner = Ctr(memberGuid);
+        auto addOwned = [&](Unit* unit, char kind)
+        {
+            if (!unit || !kind || binding.owned.size() >= CT::kMaxOwnedPerBinding)
+                return;
+            if (!unit->IsInWorld() || unit->GetMap() != map)
+                return;
+            uint64_t const id = RawOf(unit->GetGUID());
+            for (CT::OwnedInfo const& existing : binding.owned)
+                if (existing.id == id)
+                    return;
+            CT::OwnedInfo row;
+            row.id = id;
+            row.owner = owner;
+            row.entry = unit->GetEntry();
+            row.name = unit->GetName();
+            row.kind = kind;
+            row.hpPct = uint32(unit->GetHealthPct());
+            row.x = unit->GetPositionX();
+            row.y = unit->GetPositionY();
+            row.z = unit->GetPositionZ();
+            row.o = unit->GetOrientation();
+            binding.owned.push_back(std::move(row));
+            watch.owned.push_back(unit->GetGUID());
+        };
+        auto kindOf = [](Unit* unit)
+        {
+            return CT::OwnedKind(unit->IsPet(), unit->IsTotem(), unit->IsGuardian(), unit->IsSummon());
+        };
+        if (Pet* pet = member->GetPet())
+            addOwned(pet, kindOf(pet));
+        for (Unit* controlled : member->m_Controlled)
+        {
+            if (!controlled || !OwnedByMember(controlled, memberGuid))
+                continue;
+            if (char const kind = kindOf(controlled))
+                addOwned(controlled, kind);
+        }
+        for (ObjectGuid const& slotGuid : member->m_SummonSlot)
+        {
+            if (slotGuid.IsEmpty())
+                continue;
+            Unit* summon = ObjectAccessor::GetUnit(*member, slotGuid);
+            if (!summon || !OwnedByMember(summon, memberGuid))
+                continue;
+            if (char const kind = kindOf(summon))
+                addOwned(summon, kind);
+        }
     }
 }
 
@@ -829,6 +925,7 @@ void FillBinding(Player* lead, CT::BindingInfo& binding, uint32 nowMs, WatchedBi
 
     FillObjects(lead, binding);
     FillBosses(lead, binding);
+    FillOwned(lead, binding, watch);
 
     // What each bound bot is doing: its state, cast and target (field reads), its crowd control, drink/food, the boss debuffs it carries and
     // the ready check (cached). The Turtle view snapshot's action verdict is not ported (the view is cut, D5), so `action` stays empty.
@@ -855,7 +952,13 @@ void FillBinding(Player* lead, CT::BindingInfo& binding, uint32 nowMs, WatchedBi
         for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
             if (Spell* spell = player->GetCurrentSpell(type))
             {
-                extra.cast = SpellNameOf(spell->GetSpellInfo());
+                SpellInfo const* info = spell->GetSpellInfo();
+                extra.cast = SpellNameOf(info);
+                extra.castId = info ? info->Id : 0;
+                extra.castLeftMs = uint32(std::max(0, spell->GetRemainingCastTime()));
+                extra.castTotalMs = type == CURRENT_CHANNELED_SPELL
+                    ? uint32(std::max(0, info ? info->GetDuration() : 0)) : uint32(std::max(0, spell->GetCastTime()));
+                extra.castChannel = type == CURRENT_CHANNELED_SPELL;
                 extra.castTarget = RawOf(spell->m_targets.GetUnitTargetGUID());
                 break;
             }
@@ -1054,10 +1157,25 @@ void UpdateFeeds(uint32 diff)
             mob.id = RawOf(guid);
             mob.x = unit->GetPositionX();
             mob.y = unit->GetPositionY();
+            mob.z = unit->GetPositionZ();
             mob.hpPct = uint32(unit->GetHealthPct());
             if (Unit* victim = unit->GetVictim())
                 mob.victim = RawOf(victim->GetGUID());
             ref.mobs.push_back(mob);
+        }
+        for (ObjectGuid guid : watch.owned)
+        {
+            Unit* unit = ObjectAccessor::GetUnit(*lead, guid);
+            if (!unit)
+                continue;
+            CT::PosOwned owned;
+            owned.id = RawOf(guid);
+            owned.x = unit->GetPositionX();
+            owned.y = unit->GetPositionY();
+            owned.z = unit->GetPositionZ();
+            owned.o = unit->GetOrientation();
+            owned.hpPct = uint32(unit->GetHealthPct());
+            ref.owned.push_back(owned);
         }
         DashLink::Send(CT::BuildPosPayload(12, DashLink::Session(), DashLink::NextSeq(), ts, tsMs, ref));
     }

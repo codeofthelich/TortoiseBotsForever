@@ -52,7 +52,8 @@ class ShadowformOffhealWiringTest(unittest.TestCase):
         gate = body(ACTIONS_CPP, "bool ai::PriestShadowformHealGateOpen(")
         self.assertIn("CheckShapeshift", gate)
         self.assertIn("SpellGlobalCooldownRemainingMs", gate)
-        self.assertIn("getAttackTimer(RANGED_ATTACK)", gate)
+        # ForeverCore wand shots place no GCD: the gate must not wait a wand swing.
+        self.assertNotIn("getAttackTimer(RANGED_ATTACK)", gate)
 
     def test_renew_yields_to_covering_healer(self):
         renew = body(ACTIONS_CPP, "bool CastRenewOnPartyAction::isUseful()")

@@ -36,17 +36,24 @@ static void CheckWindow(char const* name, int line, uint32_t level, uint32_t abo
 
 int main()
 {
-    // The failing case the issue names: a level-15 bot wears gear of its own level, so the band is item level 12..20
-    // (item level = required level + 5). The old ceiling was level + 1 = 16.
-    CHECK_WINDOW(15, 1, 100, 12, 20);
+    // A level-15 bot wears gear of at least its own item level: the band is 15..20 (item level = required level + 5;
+    // the floor is the bot's level, decided 2026-12-18; it was max - 8 = 12). The old ceiling was level + 1 = 16.
+    CHECK_WINDOW(15, 1, 100, 15, 20);
     CHECK_WINDOW(1, 1, 100, 1, 6);
-    CHECK_WINDOW(5, 1, 100, 2, 10);
-    CHECK_WINDOW(59, 1, 100, 56, 64);
+    CHECK_WINDOW(5, 1, 100, 5, 10);
+    CHECK_WINDOW(40, 1, 100, 40, 45);
+    CHECK_WINDOW(59, 1, 100, 59, 64);
     // At 60 the owner's existing rule still decides the ceiling (level + aboveLevel, never above the global max).
-    CHECK_WINDOW(60, 1, 100, 53, 61);
+    CHECK_WINDOW(60, 1, 100, 60, 61);
     CHECK_WINDOW(60, 0, 100, 92, 100);
     // The global ceiling still wins below 60.
-    CHECK_WINDOW(30, 1, 20, 12, 20);
+    CHECK_WINDOW(30, 1, 20, 20, 20);
+    // Every level 5..59: the band never starts below the level.
+    for (std::uint32_t level = 5; level < 60; ++level)
+    {
+        P::PoolIlvlWindow const w = P::PoolGearWindow(level, 1, 100);
+        CHECK("band floor is the level", w.minIlvl == level && w.maxIlvl == level + 5);
+    }
 
     // One widening step: four item levels down, never under the bracket floor.
     CHECK("widen 12 -> 8", P::PoolWindowWidenedMin(12, 3) == 8);

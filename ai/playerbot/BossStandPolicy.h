@@ -78,6 +78,66 @@ namespace ai
         return role != StandRole::Melee || bossInMeleeFromSeat;
     }
 
+    // A seat is only used while it fits the fight as it is now (#1288): ranged and healer seats need the boss at
+    // 8..35 yd of its CURRENT position (the 8 yd near edge is the hunter's Auto Shot dead zone) with line of sight;
+    // a healer seat also needs the tank inside heal range. A melee seat stays inside the boss's melee reach. The tank
+    // is not judged: its row holds the boss it is already tanking.
+    constexpr float kBossStandRangedMinYd = 8.0f;
+    constexpr float kBossStandRangedMaxYd = 35.0f;
+
+    enum class StandSeatSkip : std::uint8_t
+    {
+        None = 0,
+        TooClose,
+        TooFar,
+        NoBossLos,
+        HealerTankOutOfRange,
+        MeleeOutOfReach,
+    };
+
+    inline char const* StandSeatSkipName(StandSeatSkip skip)
+    {
+        switch (skip)
+        {
+            case StandSeatSkip::TooClose: return "too-close";
+            case StandSeatSkip::TooFar: return "too-far";
+            case StandSeatSkip::NoBossLos: return "no-los";
+            case StandSeatSkip::HealerTankOutOfRange: return "tank-out-of-range";
+            case StandSeatSkip::MeleeOutOfReach: return "out-of-melee-reach";
+            case StandSeatSkip::None: return "none";
+        }
+        return "none";
+    }
+
+    inline StandSeatSkip ValidateStandSeat(StandRole role, float seatX, float seatY, float seatZ,
+        float bossX, float bossY, float bossZ, bool bossLos, bool hasTank, float tankX, float tankY, float tankZ,
+        float healRangeYd, bool bossInMeleeFromSeat)
+    {
+        if (role == StandRole::Tank)
+            return StandSeatSkip::None;
+        if (role == StandRole::Melee)
+            return StandSeatHolds(role, bossInMeleeFromSeat) ? StandSeatSkip::None : StandSeatSkip::MeleeOutOfReach;
+        float const dx = seatX - bossX;
+        float const dy = seatY - bossY;
+        float const dz = seatZ - bossZ;
+        float const bossYd = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (bossYd < kBossStandRangedMinYd)
+            return StandSeatSkip::TooClose;
+        if (bossYd > kBossStandRangedMaxYd)
+            return StandSeatSkip::TooFar;
+        if (!bossLos)
+            return StandSeatSkip::NoBossLos;
+        if (role == StandRole::Healer && hasTank && healRangeYd > 0.0f)
+        {
+            float const tx = seatX - tankX;
+            float const ty = seatY - tankY;
+            float const tz = seatZ - tankZ;
+            if (std::sqrt(tx * tx + ty * ty + tz * tz) > healRangeYd)
+                return StandSeatSkip::HealerTankOutOfRange;
+        }
+        return StandSeatSkip::None;
+    }
+
     // How a row's window opens. `Cast`: the boss is casting the window spell (its current generic spell). A boss whose
     // spell is cast triggered never shows it as a current spell, so `StoppedNoTarget` opens the
     // window on the state the cast leaves: the boss wears the row's aura, stands still and has no target.
@@ -392,6 +452,15 @@ namespace ai
     inline bool StandHoldActive(const StandHold& hold, std::uint32_t nowMs, bool releaseReached)
     {
         return hold.armed && !releaseReached && static_cast<std::uint32_t>(nowMs - hold.lastOpenMs) < hold.holdMs;
+    }
+
+    // A phase or entry change (Sneed's Shredder 642 -> Sneed 643) ends the old hold at once: the boss the hold was
+    // armed for is dead or gone (not in the fight and no longer alive nearby), so the old seats must not keep the bots
+    // away from the new one. A boss that only dropped off the attacker list for a tick is still alive nearby and keeps
+    // its hold until its own timer runs out.
+    inline bool StandHoldBossGone(StandHold const& hold, bool heldBossInFight, bool heldBossAliveNearby)
+    {
+        return hold.armed && hold.bossEntry != 0 && !heldBossInFight && !heldBossAliveNearby;
     }
 
     // The points a bot of `role` stands at now: the open window's (ActiveStandPoints; this arms or refreshes the
@@ -1170,6 +1239,30 @@ namespace ai
     inline void StandNoteMoveSuccess(StandFailure& failure)
     {
         failure = StandFailure();
+    }
+
+    // A skipped seat is logged once per bot until the seat or the reason changes (the same way a failure is counted
+    // per seat); a valid seat clears it so a later skip is logged again.
+    struct StandSkipLog
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        StandSeatSkip reason = StandSeatSkip::None;
+    };
+
+    inline bool StandSkipNote(StandSkipLog& log, float x, float y, StandSeatSkip reason)
+    {
+        if (reason == StandSeatSkip::None)
+        {
+            log = StandSkipLog();
+            return false;
+        }
+        if (log.reason == reason && stand_detail::Dist2(log.x, log.y, x, y) <= 1.0f)
+            return false;
+        log.x = x;
+        log.y = y;
+        log.reason = reason;
+        return true;
     }
 
     inline bool StandSeatGivenUp(const StandFailure& failure, float x, float y)

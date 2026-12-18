@@ -31,4 +31,14 @@ namespace ai
     {
         return TravelSelectionBlockedByInstance(hasRealPlayerMaster, inInstanceMap);
     }
+
+    // Out-of-combat field errands (gather, fish, idle wander, rpg): a bot
+    // grouped under a real player stands with the party inside a dungeon or
+    // raid; the player decides where the party goes. A player's explicit loot
+    // or interact order is not one of these errands and keeps working.
+    inline bool CompanionFieldErrandBlockedByInstance(bool hasRealPlayerMaster, bool grouped,
+        bool inInstanceMap, bool inCombat)
+    {
+        return !inCombat && grouped && TravelSelectionBlockedByInstance(hasRealPlayerMaster, inInstanceMap);
+    }
 }

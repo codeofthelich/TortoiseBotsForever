@@ -93,8 +93,11 @@ def check_spawn_host(src):
         "SpawnSeedReady(level)",
         "sConfigMgr->GetBoolDefault(kKeySeed, true)",
         "NeedsStartingPurse(bot->GetMoney())",
+        "StartingPurseCurveFromText(",
+        "StartingPurseBounds(",
         "StartingPurseCopper(",
-        "StartingPurseRollBound(",
+        "sPlayerbotAIConfig.poolStartingPurseCurve",
+        "sPlayerbotAIConfig.poolStartingPurseSpreadPercent",
         "bot->SetMoney(money)",
         "LOG_LEVEL_DEBUG",
     ):
@@ -137,6 +140,8 @@ class SpawnGearWiring(unittest.TestCase):
     def test_starting_purse_only_on_spawn(self):
         seed = body(SPAWN, "void SeedSpawnKit(Player* bot)", "void Forget(ObjectGuid guid)")
         self.assertIn("NeedsStartingPurse(bot->GetMoney())", seed)
+        self.assertIn("StartingPurseCurveFromText(", seed)
+        self.assertIn("StartingPurseBounds(", seed)
         self.assertIn("StartingPurseCopper(", seed)
         self.assertIn("bot->SetMoney(money)", seed)
         self.assertIn("LOG_LEVEL_DEBUG", seed)
@@ -178,6 +183,14 @@ class SpawnGearWiring(unittest.TestCase):
         self.assertIn("SourceGateAllowsAtLevel(",
                       body(GEAR_GEN, "GearSetOutcome SetGearForTarget(", "\n}\n"))
         self.assertIn("gear::SourceGateAllowsAtLevel(c.itemId, level)", AUTOGEAR)
+
+    def test_starting_purse_config_keys(self):
+        self.assertIn('"AiPlayerbot.PoolStartingPurseCurve", "1:0,10:2,20:8,30:25,40:60,50:120,60:220"', CONFIG)
+        self.assertIn('"AiPlayerbot.PoolStartingPurseSpreadPercent", 50', CONFIG)
+        self.assertRegex((ROOT / "forever/conf/aiplayerbot.conf.dist").read_text(),
+                         r"(?m)^AiPlayerbot\.PoolStartingPurseCurve = 1:0,10:2,20:8,30:25,40:60,50:120,60:220$")
+        self.assertRegex((ROOT / "forever/conf/aiplayerbot.conf.dist").read_text(),
+                         r"(?m)^AiPlayerbot\.PoolStartingPurseSpreadPercent = 50$")
 
     def test_start_level_defaults(self):
         # Forever matches TB's 5..60 start range so fresh pool bots do not skip the level-5+ spawn kit.

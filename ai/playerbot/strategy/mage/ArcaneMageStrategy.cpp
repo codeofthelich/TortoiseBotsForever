@@ -14,8 +14,8 @@ public:
     }
 
 private:
-    // No "shoot" alternative, as for Frostbolt (MageStrategy.cpp): a GCD
-    // refusal must not start the wand that renews the GCD.
+    // No "shoot" alternative, as for Frostbolt (MageStrategy.cpp): a refusal
+    // must not start the wand here; the wand has its own rows.
     static ActionNode* arcane_missiles(PlayerbotAI* ai)
     {
         return new ActionNode("arcane missiles",

@@ -17,6 +17,7 @@
 #include "playerbot/strategy/values/HealerCoverage.h"
 #include "playerbot/PlayerbotFactory.h"
 #include "playerbot/policy/pull/PullFiringPolicy.h"
+#include "playerbot/policy/pull/PullReachPolicy.h"
 #include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/policy/combat/TrainingDummyPolicy.h"   // ExemptOrderedTrainingDummyFromGiveUp (#18 bench)
 #include "playerbot/HunterSwitchPolicy.h"
@@ -42,6 +43,12 @@ namespace ai
     // leash's edge, toward the target or back from past the edge (at most once per kStandPullWalkBackMs a member; held
     // in between).
     int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
+    // The same hold decision as StandPullLeashVerdict for callers that only rank targets: true when the active stand-pull
+    // or sweeping-hold leash holds this bot's reach toward `target` at `reachYd`; it ends no chase, logs nothing and takes
+    // no walk throttle. `standLeash` is StandLeashOfMember's answer for the bot.
+    struct StandPullLeash;
+    bool StandPullLeashHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, bool standLeash,
+        StandPullLeash const& leash, bool tankFighting, uint64_t tankTarget);
     // #945 r5: the per-tick supervision of the same leash (StandPullLeashWalkBack): true when the member (never the tank) is past
     // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
     // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
@@ -1570,6 +1577,39 @@ namespace ai
                     MoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), groundZ,
                         false, false, false, false, "move_reach"))
                     return true;
+
+                if (target)
+                {
+                    // Another floor: the core chase only follows the navmesh on
+                    // the bot's own floor and straight-lines across levels when
+                    // the path is incomplete. Walk a complete path to the
+                    // target's floor, or refuse rather than cross the floor.
+                    bool const sameFloor = ai::BodyPullSameFloor(bot->GetPositionZ(), target->GetPositionZ());
+                    bool completePath = false;
+                    WorldPosition targetGround(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+                    if (!sameFloor && target->GetMapId() == bot->GetMapId())
+                    {
+                        float const targetZ = targetGround.getZ();
+                        float floorZ = targetZ;
+                        if (targetGround.ResolveFloorHeight(targetZ, floorZ))
+                            targetGround.setZ(floorZ);
+                        completePath = !targetGround.getPathStepFrom(WorldPosition(bot), bot, true).empty();
+                    }
+                    switch (ai::ChooseBodyPullApproach(sameFloor, completePath))
+                    {
+                        case ai::BodyPullApproach::WalkPath:
+                            if (MoveTo(targetGround.GetMapId(), targetGround.getX(), targetGround.getY(), targetGround.getZ(),
+                                    false, false, false, false, "move_reach"))
+                                return true;
+                            ai->TellDebug(GetMaster(), "Cannot reach " + std::string(target->GetName()) + " - the walk to its floor did not start", "debug move");
+                            return false;
+                        case ai::BodyPullApproach::Refuse:
+                            ai->TellDebug(GetMaster(), "Cannot reach " + std::string(target->GetName()) + " - no path to its floor", "debug move");
+                            return false;
+                        case ai::BodyPullApproach::Chase:
+                            break;
+                    }
+                }
                 return ChaseTo(target, distance, target ? bot->GetAbsoluteAngle(target) : 0.0f);
             }
 

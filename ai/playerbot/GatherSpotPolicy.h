@@ -49,4 +49,52 @@ namespace ai
     {
         return pointInSight && stillPossible && !nodeAtPoint;
     }
+
+    // Minimum TRAVEL budget for a mining/herbalism trip: short/medium walks
+    // computed from straight-line speed * 2 expire during a single roadside
+    // fight or corpse run before the bot ever reaches the node. Five minutes
+    // gives a gather trip room to finish after combat without extending
+    // unrelated travel purposes.
+    constexpr std::int64_t kGatherTravelMinMs = 300000;
+
+    inline std::int64_t GatherTravelStatusMs(std::int64_t defaultTravelMs, bool isGatherNode)
+    {
+        if (!isGatherNode)
+            return defaultTravelMs;
+        return defaultTravelMs >= kGatherTravelMinMs ? defaultTravelMs : kGatherTravelMinMs;
+    }
+
+    // Free pool bots expire an inactive gather node in both TRAVEL (empty on
+    // arrival) and WORK (node despawned after gathering) instead of sitting in
+    // the 60 s COOLDOWN before picking their next destination.
+    inline bool ShouldExpireGatherNodeOnInactive(bool destinationInactive, bool isTravel, bool isWork,
+        bool isFreePoolBot, bool isGatherNode)
+    {
+        return destinationInactive && (isTravel || isWork) && isFreePoolBot && isGatherNode;
+    }
+
+    // While working a gather destination, queued loot or an in-progress gather
+    // cast is active work alongside grind prey / attackers, so the 30 s
+    // work-idle release does not expire a multi-tap vein mid-loot.
+    inline bool GatherWorkHasActiveWork(bool isGatherNode, bool hasGrindPrey, bool hasAttackers,
+        bool hasAvailableLoot, bool castingInProgress)
+    {
+        if (hasGrindPrey || hasAttackers)
+            return true;
+        return isGatherNode && (hasAvailableLoot || castingInProgress);
+    }
+
+    // Passing-by bots keep 30 yd hostile caution around a node, while a
+    // solo/leader bot already standing at its arrived gather destination only
+    // yields to hostiles right beside the node (12 yd), avoiding false blocks
+    // from mobs behind cave walls or across the camp.
+    constexpr float kGatherPassByHostileRadiusYd = 30.0f;
+    constexpr float kGatherArrivedHostileRadiusYd = 12.0f;
+
+    inline float GatherHostileCheckRadius(bool arrivedGatherTrip, bool isCompanion)
+    {
+        if (!isCompanion && arrivedGatherTrip)
+            return kGatherArrivedHostileRadiusYd;
+        return kGatherPassByHostileRadiusYd;
+    }
 }

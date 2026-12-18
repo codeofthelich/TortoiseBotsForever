@@ -16,10 +16,7 @@ Direction follows the player: **C→S** is the addon asking, **S→C** is the mo
 | Chat fallback | `.bot <verb> [args]` via `SendChatMessage`, until the server advertises the addon channel |
 | Addon-message payload | the command **without** the `.bot ` prefix: `<verb> [args]` |
 
-- The client asks `roster`; the module answers with `TBM:TRANSPORT|party`. From then on
-  commands travel as addon messages on `PARTY` and the module mirrors its chat replies
-  onto the same addon channel. A `TBM:TRANSPORT|<other>` switches the addon back to chat
-  (`.bot …`).
+- The client asks `roster`; the module answers with `TBM:TRANSPORT|party` (when in a non-BG group) or `TBM:TRANSPORT|whisper` (when solo or in a BG group while the addon channel is on). On `party`, commands travel as addon messages on `PARTY`; on `whisper`, commands travel as self-whispered addon messages to the player; `TBM:TRANSPORT|none` (when the addon channel is off) switches the addon back to `.bot …` chat. Older addons that only recognize `party` treat `whisper` like `none` and fall back to `.bot …` chat, so this change is backward compatible. The module mirrors its replies onto self-whispered addon messages regardless of group state.
 - Replies that arrive as addon messages are parsed exactly like the system-chat lines:
   `<prefix>`, `<text>`, `<channel>`, `<sender>` → `OnAddonMessage`. On modern clients the
   event is `CHAT_MSG_ADDON` with `(prefix, text, channel, senderName, senderGUID, isPing, isZone)`.
@@ -47,10 +44,10 @@ Direction follows the player: **C→S** is the addon asking, **S→C** is the mo
 
 | S→C line | Fields | Meaning |
 |---|---|---|
-| `TBM:TRANSPORT|<channel>` | `party`, or another channel name | Use addon messages from now on / go back to chat |
+| `TBM:TRANSPORT|<channel>` | `party`, `whisper`, or `none` | Use `PARTY` addon messages (`party`), self-whispered addon messages (`whisper`), or fall back to chat (`none`; older addons treat anything other than `party` as chat fallback) |
 | `TBM:PROTO|<protocol>|<minAddonProtocol>` | int, int | Module protocol level and the oldest addon protocol it accepts |
 | `TBM:VERSION|<version>` | e.g. `v2.4.1`, or a dated build id | Module version (semantic = shown in the header) |
-| `TBM:CAPS|<cap>[,<cap>]…` | capability tokens | Features the module offers; each line replaces the whole set |
+| `TBM:CAPS|<cap>[,<cap>]…` | capability tokens | Features the module offers; each line replaces the whole set. `min-addon=1.1.0` names the oldest addon release accepted without the GameMaster-only `.tb` chat fallback |
 | `TBM:LATEST|<moduleVersion>\|<addonVersion>` | versions or `-` | Newest releases known to the module; drives the update hint |
 
 Capability tokens the addon gates on: `order`, `order-steps`, `guild-order-steps`,

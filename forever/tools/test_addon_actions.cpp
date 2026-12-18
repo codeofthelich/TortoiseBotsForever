@@ -227,6 +227,21 @@ static void TestSupport()
     CHECK(!act::Usage().empty());
 }
 
+static void TestScopeRefusals()
+{
+    act::ScopeRefusal const inRun = act::ClassifyEmptyScope(true, false);
+    CHECK(inRun.code == "in-run" && !inRun.message.empty());
+    act::ScopeRefusal const notAllowed = act::ClassifyEmptyScope(false, true);
+    CHECK(notAllowed.code == "not-allowed" && !notAllowed.message.empty());
+    act::ScopeRefusal const mixed = act::ClassifyEmptyScope(true, true);
+    CHECK(mixed.code == "not-allowed" && !mixed.message.empty());
+    act::ScopeRefusal const noBots = act::ClassifyEmptyScope(false, false);
+    CHECK(noBots.code == "no-bots" && !noBots.message.empty());
+    CHECK(act::NormalizeRefusalCode("target-not-found") == "no-target");
+    CHECK(act::NormalizeRefusalCode("target-dead") == "dead-target");
+    CHECK(act::NormalizeRefusalCode("no-party") == "no-party");
+}
+
 int main()
 {
     TestParseBasics();
@@ -241,6 +256,7 @@ int main()
     TestMarkIndex();
     TestOrderMap();
     TestSupport();
+    TestScopeRefusals();
     if (g_fail == 0)
         std::printf("test_addon_actions: %d checks passed\n", g_checks);
     return g_fail == 0 ? 0 : 1;

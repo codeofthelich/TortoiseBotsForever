@@ -1489,6 +1489,53 @@ int main()
         CHECK(StandSeatHolds(StandRole::Tank, true)); // a tank seat (StandRoleFor: Tank) already needs the boss in melee
     }
 
+    // #1288: a seat is used only while it fits the fight as it is now (boss at its current position, LOS, heal range).
+    {
+        CHECK(kBossStandRangedMinYd == 8.0f && kBossStandRangedMaxYd == 35.0f);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 12, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::None);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 8, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::None);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 35, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::None);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 7.9f, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::TooClose);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 35.1f, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::TooFar);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 12, 0, 0, 0, 0, 0, false, false, 0, 0, 0, 0, false) == StandSeatSkip::NoBossLos);
+        CHECK(ValidateStandSeat(StandRole::Ranged, 12, 0, 34, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::TooFar);
+        // A ranged seat in the dead zone is skipped even with LOS.
+        CHECK(ValidateStandSeat(StandRole::Ranged, 5, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::TooClose);
+        // Healer: same 8..35 and LOS, plus the tank inside heal range.
+        CHECK(ValidateStandSeat(StandRole::Healer, 12, 0, 0, 0, 0, 0, true, true, 20, 0, 0, 30, false) == StandSeatSkip::None);
+        CHECK(ValidateStandSeat(StandRole::Healer, 12, 0, 0, 0, 0, 0, true, true, 50, 0, 0, 30, false) == StandSeatSkip::HealerTankOutOfRange);
+        CHECK(ValidateStandSeat(StandRole::Healer, 12, 0, 0, 0, 0, 0, true, false, 40, 0, 0, 30, false) == StandSeatSkip::None);
+        CHECK(ValidateStandSeat(StandRole::Healer, 5, 0, 0, 0, 0, 0, true, true, 0, 0, 0, 30, false) == StandSeatSkip::TooClose);
+        // Melee: only the boss's melee reach from the seat.
+        CHECK(ValidateStandSeat(StandRole::Melee, 2, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, true) == StandSeatSkip::None);
+        CHECK(ValidateStandSeat(StandRole::Melee, 2, 0, 0, 0, 0, 0, true, false, 0, 0, 0, 0, false) == StandSeatSkip::MeleeOutOfReach);
+        // The tank seat is not judged here.
+        CHECK(ValidateStandSeat(StandRole::Tank, 50, 0, 0, 0, 0, 0, false, false, 0, 0, 0, 0, false) == StandSeatSkip::None);
+
+        // A skipped seat is logged once per seat/reason, then again after a change.
+        StandSkipLog skip;
+        CHECK(StandSkipNote(skip, 12, 0, StandSeatSkip::TooFar));
+        CHECK(!StandSkipNote(skip, 12.4f, 0, StandSeatSkip::TooFar));
+        CHECK(StandSkipNote(skip, 12, 0, StandSeatSkip::NoBossLos));
+        CHECK(StandSkipNote(skip, 20, 0, StandSeatSkip::NoBossLos));
+        CHECK(!StandSkipNote(skip, 20, 0, StandSeatSkip::None)); // a valid seat clears the memory
+        CHECK(StandSkipNote(skip, 20, 0, StandSeatSkip::NoBossLos));
+    }
+
+    // #1288: a hold for a boss that died or changed entry is dropped; an off-list tick with the boss still alive keeps it.
+    {
+        StandHold hold;
+        CHECK(!StandHoldBossGone(hold, false, false)); // never armed
+        StandHoldArm(hold, Row(1, -289.45f, -513.01f, 8, StandRole::Ranged, 0, 0, 0, -281.28f, -502.01f, 1, 0), 1000);
+        hold.bossEntry = 642;
+        CHECK(!StandHoldBossGone(hold, true, true));
+        CHECK(!StandHoldBossGone(hold, false, true));  // off the attacker list for a tick, still alive nearby
+        CHECK(StandHoldBossGone(hold, false, false));  // dead or gone
+        StandHold unset = hold;
+        unset.bossEntry = 0;
+        CHECK(!StandHoldBossGone(unset, false, false));
+    }
+
     std::cout << "All boss stand policy tests passed.\n";
     return 0;
 }

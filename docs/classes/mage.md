@@ -60,7 +60,8 @@ Mages provide high-burst ranged spell DPS, dependable crowd control (*Polymorph*
 <summary>Wand and mana recovery details</summary>
 
 - When the primary filler is out of mana reach, the bot fires cheaper *Frostbolt* before falling back to the wand.
-- While out of mana (below 5%), the bot relies on *Shoot* to keep damage going.
+- Below `AiPlayerbot.LowMana` (default 15 %), the wand is the main damage: mana-costing damage spells yield to *Shoot*, while heals, shields, *Polymorph* and other emergencies stay available.
+- Solo, a mob within three wand hits of death is finished with the wand instead of another nuke.
 - Wand swings stand down as soon as filler spells are affordable again, or when a *Polymorph* target is queued for crowd control.
 
 </details>
@@ -79,7 +80,7 @@ Mages provide high-burst ranged spell DPS, dependable crowd control (*Polymorph*
 
 ## Utility & interrupts
 
-- **Polymorph CC:** Casts *Polymorph* on targets assigned via `.tb cc <bot> <mark> <unit>` (GameMaster); the addon's party CC pick is not on ForeverCore yet. Stands still during casting and prevents AoE spells near sheeped mobs.
+- **Polymorph CC:** Casts *Polymorph* on assigned CC marks and, with `auto cc` on (the default for a real player's party in the open world and 5-man dungeons), on a loose beast, humanoid or critter that hits a non-tank party member or that member's pet, that the tank is not attacking or targeting and that is above 80% health. A healer bot leaves the add to another non-tank party bot whose automatic crowd control fits the creature. Damage dealers leave a sheeped mob for the tank's target or the next valid one. Stands still during casting and prevents AoE spells near sheeped mobs.
 - **Interrupts:** Casts *Counterspell* immediately upon detecting dangerous enemy spell casts, locking the school.
 - **Food & Drink Conjuration:** Conjures food and water out of combat for itself when it has none. You can also order conjuration with `.bot service <Name> conjure <food|water>` and trade it through the addon.
 - **Portals:** `.bot service <Name>` lists the portals the mage knows, and `.bot service <Name> portal <spellId>` casts one (the addon's service action does the same). Out of combat only, rune is free. Only the mage's group can use the portal, so invite the bot first.

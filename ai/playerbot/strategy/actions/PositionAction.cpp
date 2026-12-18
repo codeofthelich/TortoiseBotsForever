@@ -300,7 +300,9 @@ bool ai::StayWalkDueNow(PlayerbotAI* ai, Player* bot, PositionEntry const& stayP
             for (auto const& effect : info->GetEffects())
                 if (effect.Effect == SPELL_EFFECT_OPEN_LOCK)
                     openingCast = true;
-    return TortoiseBots::StayWalkDue(backoff, TortoiseBots::StayPointReached(dx, dy, dz, ai->GetRange("follow")),
+    // The range an order that set this stay point asked for, when tighter than the follow range (the fight-back stand return).
+    return TortoiseBots::StayWalkDue(backoff,
+        TortoiseBots::StayPointReached(dx, dy, dz, TortoiseBots::StayRangeFor(backoff, ai->GetRange("follow"))),
         TortoiseBots::StayPointDistance(dx, dy, dz), moving, bot->IsInCombat(), bot->GetTransport() != nullptr, WorldTimer::getMSTime(),
         openingCast);
 }

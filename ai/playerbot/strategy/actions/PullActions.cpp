@@ -250,7 +250,9 @@ Unit* PullNearestTargetAction::FindPullTarget(PlayerbotAI* ai)
             continue;
 
         const float distance = unit->GetDistance(bot);
-        if (distance < bestDistance)
+        // "possible targets" is a visibility list (phase, stealth), not a sight list: an automatic pull of a pack behind
+        // a wall or on another floor walks the party into it. Checked last, on a closer candidate only.
+        if (distance < bestDistance && bot->IsWithinLOSInMap(unit, LINEOFSIGHT_ALL_CHECKS))
         {
             bestDistance = distance;
             best = unit;

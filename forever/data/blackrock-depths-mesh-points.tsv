@@ -1,0 +1,26 @@
+# Blackrock Depths (map 230): the mesh distance of the seven move rows that the round-3 city/throne fix writes or moves
+# (2026_12_12_88_tortoisebots_plan_blackrock_depths_r3_city_throne.sql, 2026-12-12). Probed offline on the server's ForeverCore v16
+# mmaps (map 230: 0230.mmap + its tiles) with forever-agent's `forever path-check --server-filter` (the server's player filter), a
+# point probe `--from P --to P` (the walkable mesh point nearest to the row's point): `off_yd` is the 3D distance from the row's point
+# to it, `mesh_z` its z. Every point is on the mesh (off_yd <= 1.0). forever/tools/test_plan_rows_forever.py
+# (test_blackrock_depths_r3_1212) holds these seven points to this list by leg, seq and point. Regenerate it after any change to a
+# move row here. The point of leg 1 seq 235 is a pull row and is not listed.
+# The hops of the same rows were probed the same way (one complete path each, length against its straight line):
+#   563.467 -52.8 -60.022 -> leg 7 seq 13:   31.5 yd (straight 30.5)
+#   leg 7 seq 13 -> 640.0 -119.733 -46.222:  76.0 yd (straight 73.8)
+#   576.0 0.0 -70.198 -> leg 1 seq 236:      26.7 yd (straight 22.7)
+#   1380.95 -792.84 -92.72 -> leg 9 seq 5:   33.1 yd (straight 33.1)
+#   leg 9 seq 5 -> 1414.05 -772.48 -92.64:   31.8 yd (straight 31.6)
+#   1414.05 -772.48 -92.64 -> leg 9 seq 7:   19.1 yd (straight 19.1)
+#   leg 9 seq 7 -> leg 9 seq 9:              16.4 yd (straight 16.3)
+#   leg 9 seq 9 -> leg 9 seq 11:             56.2 yd (straight 56.2)
+#   leg 9 seq 11 -> leg 9 seq 13:            29.9 yd (straight 27.9)
+#   leg 9 seq 13 -> 1380.33 -818.66 -91.8:   32.4 yd (straight 32.4)
+# leg	seq	kind	x	y	z	off_yd	mesh_z
+1	236	move	597.333	7.733	-69.398	0.00	-69.40
+7	13	move	589.6	-66.133	-51.798	0.00	-51.80
+9	5	move	1385	-760	-92.6	0.03	-92.57
+9	7	move	1395	-772	-92.6	0.12	-92.48
+9	9	move	1398	-788	-91.8	0.16	-91.96
+9	11	move	1344.8	-770	-91.8	0.73	-92.53
+9	13	move	1362	-792	-91.8	0.00	-91.80

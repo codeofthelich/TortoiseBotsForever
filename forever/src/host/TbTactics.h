@@ -83,7 +83,8 @@ Player* PickCcPlayer(std::vector<Player*> const& bots, Unit* target, std::string
 bool ReadToggle(Player* bot, std::string const& verb, bool& on);
 // M3: applies one toggle NOW and answers the state it read back, for the addon action surface (TB's `.bot action aoe|...` reports the
 // state in its ACK instead of a queued ticket). Same host table and gates as a queued toggle: `sap` only on rogues, no engine refuses,
-// and BeforeTick re-enforces the result. False with code/detail on refusal; `state` is set only on true.
+// and BeforeTick re-enforces the table toggles. `autocc` writes the combat marker pair and saves the snapshot. False with code/detail on
+// refusal; `state` is set only on true.
 bool ApplyToggle(Player* bot, std::string const& verb, ToggleOp op, bool& state, std::string& code, std::string& detail);
 // True (with code/detail) when a `status` read of this toggle is meaningless for the bot: `no-rogue` (sap on a non-rogue) or
 // `no-engine`. The `.tb order` and `.tb cmd` status paths refuse such a bot and keep it out of the aggregate.
@@ -91,7 +92,8 @@ bool ToggleStatusFault(Player* bot, std::string const& verb, std::string& code, 
 
 // M3: the toggle enforcement the engine calls before its own tick (h3::BeforeEngineTick): the host table's wanted state wins over
 // a `co`/`nc` change of the same strategy. Idempotent; runs every tick so every ResetStrategies is covered. `sap` only on rogues;
-// `loot` only once the table has an entry (the kit default is left alone otherwise).
+// `loot` only once the table has an entry (the kit default is left alone otherwise). `autocc` is not enforced here: its marker pair
+// is saved with the strategies.
 void BeforeTick(Player* bot, PlayerbotAI* ai);
 
 // Appends the tactical keys to a `.tb state` record: stance= and rebuff= (seconds left of the force-rebuff window).

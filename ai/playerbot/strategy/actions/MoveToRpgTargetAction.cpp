@@ -9,6 +9,8 @@
 #include "playerbot/strategy/values/PossibleRpgTargetsValue.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "playerbot/strategy/values/FishValues.h"
+#include "playerbot/policy/travel/TravelInstancePolicy.h"
+#include "Map.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbMountHelpers.h"
 
@@ -237,6 +239,12 @@ bool MoveToRpgTargetAction::Execute(Event& event)
 
 bool MoveToRpgTargetAction::isUseful()
 {
+    Map* map = bot->GetMap();
+    bool const inInstance = map && (map->IsDungeon() || map->IsRaid());
+    if (ai::CompanionFieldErrandBlockedByInstance(ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr,
+            inInstance, bot->IsInCombat()))
+        return false;
+
     // An order leg owns the bot's walk. The rpg move outranks the order's
     // travel move and keeps a held rpg target alive even after the leg starts,
     // so it stands down for the whole working/delivering phase.

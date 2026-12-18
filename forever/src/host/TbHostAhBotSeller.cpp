@@ -1,6 +1,7 @@
 // The offline seller's account and characters (TBF #304, ported from TB runtime/AhBotSellerAccount.cpp, itself
 // ported from mod-ah-bot-plus AuctionHouseBot.cpp@f6858329). World thread only.
 #include "host/TbCoreGlue.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "host/TbHostAhBotSeller.h"
 
 
@@ -109,7 +110,7 @@ std::vector<std::uint8_t> ClassesForRace(std::uint8_t race)
     };
     std::vector<std::uint8_t> classes;
     for (std::uint8_t cls : kClasses)
-        if (sObjectMgr->GetPlayerInfo(race, cls))
+        if (sObjectMgr->GetPlayerInfo(race, cls) && TortoiseBots::world::IsForeverPair(race, cls))
             classes.push_back(cls);
     return classes;
 }

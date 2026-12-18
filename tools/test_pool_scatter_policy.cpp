@@ -93,6 +93,15 @@ int main()
     { Facts f; f.level = 10; CHECK(Scatter(f)); }
     { Facts f; f.level = 60; CHECK(Scatter(f)); }
 
+    // TortoiseBots.Pool.ScatterMinLevel overrides the floor (clamped to 1..60).
+    CHECK(ScatterFreshPoolBotAllowed(true, true, true, false, false, false, false, true, true, false, true, 5, 5));
+    CHECK(!ScatterFreshPoolBotAllowed(true, true, true, false, false, false, false, true, true, false, true, 4, 5));
+    CHECK(NormalizeScatterMinLevel(0) == 1);
+    CHECK(NormalizeScatterMinLevel(-5) == 1);
+    CHECK(NormalizeScatterMinLevel(5) == 5);
+    CHECK(NormalizeScatterMinLevel(60) == 60);
+    CHECK(NormalizeScatterMinLevel(99) == 60);
+
     // The level window: +-5, capitals refused, clamped to 1..60.
     CHECK(ai::LevelFittingTeleportAllowsZone(35, 40, false));
     CHECK(ai::LevelFittingTeleportAllowsZone(40, 40, false));
@@ -112,9 +121,9 @@ int main()
     CHECK(!ai::IsNoLevellingZone(0));
     CHECK(!ai::IsNoLevellingZone(12));
 
-    // A misplaced pool bot: the zone is ten or more levels below it, or it stands on an island start at 10+.
+    // A misplaced pool bot: the zone is ten or more levels below it, or it stands on an island start at or above the floor.
     CHECK(PoolBotZoneMisplaced(30, 40, true));
-    CHECK(PoolBotZoneMisplaced(31, 40, false));    // island: the level never decides
+    CHECK(PoolBotZoneMisplaced(31, 40, false));    // island: at the scatter floor
     CHECK(!PoolBotZoneMisplaced(31, 40, true));
     CHECK(PoolBotZoneMisplaced(12, 22, true));
     CHECK(!PoolBotZoneMisplaced(12, 21, true));
@@ -122,8 +131,14 @@ int main()
     CHECK(PoolBotZoneMisplaced(6, 20, true));      // Elwynn (6) at level 20
     CHECK(!PoolBotZoneMisplaced(6, 15, true));     // nine above is not "far below"
     CHECK(!PoolBotZoneMisplaced(60, 60, true));
-    CHECK(PoolBotZoneMisplaced(1, 10, false));     // island start, scatter floor
-    CHECK(!PoolBotZoneMisplaced(1, 9, false));     // below the floor the racial start is home
+    CHECK(PoolBotZoneMisplaced(1, 10, false));     // island start at the scatter floor
+    CHECK(!PoolBotZoneMisplaced(1, 9, false));     // island below the floor: the racial start keeps the bot
+    CHECK(!PoolBotZoneMisplaced(1, 1, false));
+    CHECK(!PoolBotZoneMisplaced(1, 11, false, 12)); // configured floor gates the island repair too
+    CHECK(PoolBotZoneMisplaced(1, 12, false, 12));
+    CHECK(!PoolBotZoneMisplaced(6, 9, true));      // mainland below the floor: the racial start keeps its quests
+    CHECK(!PoolBotZoneMisplaced(1, 11, true, 12)); // configured floor also gates the misplaced repair
+    CHECK(PoolBotZoneMisplaced(1, 12, true, 12));
     CHECK(PoolBotZoneMisplaced(0, 60, false));
 
     // The correction moves one free, idle pool bot, and nothing else: a master, an alt, a pin, a fight, a trip, an

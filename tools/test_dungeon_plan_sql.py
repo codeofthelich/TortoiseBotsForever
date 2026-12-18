@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KINDS = {"move", "move_direct", "move_hop_exact", "pull", "boss", "loot", "open", "open_proof", "use_item", "wait_object",
+KINDS = {"move", "move_direct", "move_hop_exact", "pull", "boss", "loot", "open", "open_proof", "use_item", "use_item_at", "portal", "wait_object",
          "wait_clear", "rest", "ritual", "hold", "gossip", "use_on", "quest"}
 # The opt-in Gahz'rilla plan for test runs (never applied automatically: not under data/sql/world).
 OPT_IN = pathlib.Path(ROOT) / "tools/optional-plans/zulfarrak-gahzrilla.sql"
@@ -478,9 +478,13 @@ class DungeonPlanSql(unittest.TestCase):
         # wrong one springs a trap). Each right statue respawns the small light 148883 (spawned -1 in the world DB) within INTERACTION_DISTANCE
         # of itself, so the light is every row's proof; the big lights 148937 come only after all six and are NOT a per-statue proof.
         # The run reads that proof (TbRunFacts ProofAt); a row with no statue-matching light would pause the run for good.
+        # The statue rows are the leg 0 open_proof rows of the newest migration that carries them. Later sunken_temple
+        # migrations are patches (single-seq UPDATE/DELETE, or inserts of other legs), so the newest file that inserts
+        # any step is not the one that holds the statues. The patches must stay clear of the statue seqs, or the rows
+        # the live run proved would have changed.
         newest = None
         for name, text in forever_migrations():
-            if re.search(r"INSERT INTO `ai_dungeon_step` .*?\('sunken_temple',", text, re.S):
+            if re.search(r"'sunken_temple', 0, \d+, 'open_proof'", text):
                 newest = (name, text)
         self.assertIsNotNone(newest)
         rows = [r for r in self.step_rows(newest[1]) if r["plan"] == "sunken_temple"]
@@ -488,6 +492,15 @@ class DungeonPlanSql(unittest.TestCase):
         proofs = [r for r in leg0 if r["kind"] == "open_proof"]
         self.assertEqual([r["entry"] for r in proofs], ["148830", "148831", "148832", "148833", "148834", "148835"])
         self.assertEqual([int(r["seq"]) for r in proofs], sorted(int(r["seq"]) for r in proofs))
+        first_statue_seq = int(proofs[0]["seq"])
+        for name, text in forever_migrations():
+            if name <= newest[0] or not ("'sunken_temple'" in text or "`plan` = 'sunken_temple'" in text):
+                continue
+            for m in re.finditer(r"`leg` = 0 AND `seq` (?:= (\d+)|BETWEEN (\d+) AND (\d+))", text):
+                touched = [int(m.group(1))] if m.group(1) else [int(m.group(2)), int(m.group(3))]
+                self.assertLess(max(touched), first_statue_seq, "%s rewrites leg 0 seq %s" % (name, touched))
+            for m in re.finditer(r"\('sunken_temple', 0, (\d+), ", text):
+                self.assertLess(int(m.group(1)), first_statue_seq, "%s inserts leg 0 seq %s" % (name, m.group(1)))
         # each statue stands where the world DB spawns it, and its light (spawned at the statue, world DB 148883 rows) is within the proof radius
         statues = {"148830": (-515.553, 95.2582), "148831": (-419.849, 94.4837), "148832": (-491.4, 135.97),
                    "148833": (-491.491, 53.4818), "148834": (-443.855, 136.101), "148835": (-443.417, 53.8312)}

@@ -169,7 +169,7 @@ The addon request replays the last 24 hours of loot and roll rows for the bots i
 .bot behavior <bot|party|raid> status
 ```
 
-Keys: `loot`, `aoe`, `autocc`, `savemana`, `boost`, `threat`, `potions`, `mimic`, `spread`, `hold`, `noblink`, `offheal`, `offdps`. `offheal` and `offdps` exist only on paladins, priests, shamans and druids (other classes answer `class`); a strategy this build does not register answers `not-in-build`, and a change the engine does not hold answers `failed`. Values live until logout.
+Keys: `loot`, `aoe`, `autocc`, `savemana`, `boost`, `threat`, `potions`, `mimic`, `spread`, `hold`, `noblink`, `offheal`, `offdps`. `offheal` and `offdps` exist only on paladins, priests, shamans and druids (other classes answer `class`); a strategy this build does not register answers `not-in-build`, and a change the engine does not hold answers `failed`. `autocc` (auto CC) starts on for a bot owned by a real player in a party (open world and 5-man dungeons) and an explicit choice is saved with the bot's strategies, so it survives a reload and wins over the default; the other values live until logout.
 
 The addon's behavior verb takes `bot`, `party` or `raid` and refreshes each changed bot's `TBM:BOTSTATE` line.
 

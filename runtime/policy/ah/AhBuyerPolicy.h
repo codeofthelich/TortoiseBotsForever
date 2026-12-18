@@ -144,4 +144,59 @@ namespace ai
         return true;
     }
 
+    // Market trip need (seller or buyer): a free pool bot with gear to sell
+    // (it can pay the deposit) or an upgrade need (empty/white slots and spare
+    // gold) walks to a faction auction house on its own continent. The travel
+    // chooser owns the walk; the request-side trip stamp bounds how often the
+    // same bot starts one.
+    inline constexpr uint32_t kAhMarketTripMinLevel = 5;
+    inline constexpr uint32_t kAhMarketTripMinSellableLoot = 1;
+    inline constexpr uint32_t kAhMarketTripMinWeakSlots = 1;
+    inline constexpr uint64_t kAhMarketTripRepickWindowSec = 10 * 60;
+
+    struct AhMarketTripFacts
+    {
+        bool freePoolBot = false;
+        bool hasRealPlayerMaster = false;
+        bool hired = false;
+        bool grouped = false;
+        bool alive = false;
+        bool inCombat = false;
+        bool inBattleground = false;
+        bool inDungeon = false;
+        bool overworld = false;
+        bool auctionEnabled = false;
+        bool parked = false;
+        bool sameContinentHouse = false;
+        uint32_t level = 1;
+        uint64_t spendableCopper = 0; // free money for anything
+        uint64_t ahMoneyCopper = 0;   // free money for ah (deposit purse)
+        uint64_t depositCopper = 0;   // cheapest deposit among the sellable gear
+        uint32_t weakOrEmptySlots = 0;
+        bool underGeared = false; // TBF gear rating below the level norm (PvP-neutral)
+        uint32_t sellableLootCount = 0;
+    };
+
+    inline bool AhMarketTripNeeded(AhMarketTripFacts const& in)
+    {
+        if (!in.freePoolBot || in.hasRealPlayerMaster || in.hired || !in.alive || in.inCombat ||
+            in.grouped || in.inBattleground || in.inDungeon || !in.overworld || !in.auctionEnabled ||
+            in.parked || !in.sameContinentHouse)
+            return false;
+        if (in.level < kAhMarketTripMinLevel)
+            return false;
+        bool const seller = in.sellableLootCount >= kAhMarketTripMinSellableLoot &&
+            in.ahMoneyCopper >= in.depositCopper;
+        bool const buyer = in.level >= kBuyerTripMinLevel &&
+            (in.weakOrEmptySlots >= kAhMarketTripMinWeakSlots || in.underGeared) &&
+            in.spendableCopper >= kBuyerTripMinSpareCopper;
+        return seller || buyer;
+    }
+
+    // Request-side rate limit on the shared "ah buyer trip since" stamp (0 = no trip yet).
+    inline bool AhMarketTripCooldownActive(uint64_t lastTripSec, uint64_t nowSec)
+    {
+        return lastTripSec != 0 && nowSec < lastTripSec + kAhMarketTripRepickWindowSec;
+    }
+
 } // namespace ai

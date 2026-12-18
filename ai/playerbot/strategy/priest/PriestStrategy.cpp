@@ -98,6 +98,7 @@ PriestStrategy::PriestStrategy(PlayerbotAI* ai) : ClassStrategy(ai)
 
 void PriestStrategy::InitCombatMultipliers(std::list<Multiplier*>& multipliers)
 {
+    ClassStrategy::InitCombatMultipliers(multipliers);
     multipliers.push_back(new PriestLesserHealMultiplier(ai));
 }
 
@@ -159,15 +160,10 @@ void PriestStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "fade ready and priest fade threat",
         NextAction::array(0, new NextAction("fade", ACTION_HIGH), NULL)));
 
-    // Each Turtle wand shot renews the GCD, so a running wand keeps every
-    // heal and nuke "not ready" for as long as it runs. Stop it while a heal
-    // (or a wanted nuke) is held back by that GCD alone, or while a healer
-    // may not wand at all (HealerMayWand). The row sits above every heal row
-    // (and Fade): those all fail while the wand runs, and below them the
-    // engine reached "dps assist" (60), which succeeds and ends the tick, so
-    // the old NORMAL + 5 slot was starved while the tank died (Uldaman
-    // 2026-10-14). The trigger only fires when stopping lets a spell out
-    // (or the wand is not allowed), so this never costs a cast.
+    // ForeverCore: any heal or nuke cast interrupts a running wand itself and
+    // wand shots place no GCD, so the probe row only answers the trigger API.
+    // The healer row stops a wand that HealerMayWand no longer allows (the
+    // auto-repeat would otherwise keep shooting while the party waits).
     triggers.push_back(new TriggerNode(
         "wand blocks cast",
         NextAction::array(0, new NextAction("stop wand", ACTION_CRITICAL_HEAL + 4), NULL)));
@@ -393,8 +389,8 @@ void PriestCcStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "shackle undead",
         NextAction::array(0, new NextAction("shackle undead", ACTION_INTERRUPT), NULL)));
 
-    // Each wand shot renews the GCD, so "shackle undead" (needs the spell
-    // ready) never fires while a wand runs: stop the wand while it waits.
+    // Keep the stop-wand row in the CC kit; on ForeverCore a cast interrupts
+    // the wand itself, so this only fires when the CC probe still says waiting.
     triggers.push_back(new TriggerNode(
         "wand blocks cc",
         NextAction::array(0, new NextAction("stop wand", ACTION_INTERRUPT + 1), NULL)));
@@ -715,7 +711,11 @@ void PriestOffdpsStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         NextAction::array(0, new NextAction("shoot", ACTION_DEFAULT), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "no mana",
+        "wand low mana",
+        NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "finish with wand",
         NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
 }
 

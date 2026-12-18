@@ -282,6 +282,32 @@ int main()
         CHECK(resto.ok && resto.role == kHireRoleHealer && resto.specTab == 2 && resto.specIndex == 0);
     }
 
+    // 5b. Forever races only: the stock races 1-8 plus Skyborne (95 Alliance / 96 Horde). `skyborne` is
+    // faction-neutral in the parse and resolves from the hirer's team; goblin/bloodelf/draenei and ids 9-11
+    // do not exist on Forever.
+    {
+        for (uint8_t race = 1; race <= 8; ++race)
+            CHECK(ParseRaceWord(std::to_string(race)) == race);
+        CHECK(ParseRaceWord("human") == 1 && ParseRaceWord("night") == 4 && ParseRaceWord("scourge") == 5 &&
+            ParseRaceWord("troll") == 8);
+        CHECK(ParseRaceWord("skyborne") == kHireRaceSkyborne);
+        CHECK(ResolveHireRace(kHireRaceSkyborne, true) == 95);
+        CHECK(ResolveHireRace(kHireRaceSkyborne, false) == 96);
+        CHECK(ResolveHireRace(95, false) == 95 && ResolveHireRace(96, true) == 96);
+        CHECK(ResolveHireRace(5, true) == 5);
+        CHECK(ParseRaceWord("95") == 95 && ParseRaceWord("96") == 96);
+        CHECK(ParseRaceWord("goblin") == 0 && ParseRaceWord("bloodelf") == 0 && ParseRaceWord("draenei") == 0);
+        CHECK(ParseRaceWord("9") == 0 && ParseRaceWord("10") == 0 && ParseRaceWord("11") == 0);
+        HireCommandParse const sky = ParseHireCommand("mage skyborne female frost", 60, false);
+        CHECK(sky.ok && sky.race == kHireRaceSkyborne && sky.gender == 1 && sky.genderGiven);
+        CHECK(ParseHireCommand("mage 95", 60, false).race == 95);
+        CHECK(ParseHireCommand("mage 96", 60, false).race == 96);
+        // 95/96 are race ids even though a bare number >= 12 is otherwise a level.
+        HireCommandParse const ninetySix = ParseHireCommand("mage 96", 60, false);
+        CHECK(ninetySix.ok && ninetySix.requestedLevel == 0);
+        CHECK(!ParseHireCommand("mage 9", 60, false).race);
+    }
+
     // 6. The gear builder's spec words: the weight scales are named beast/marks/surv, feraldps/feraltank, ...
     {
         CHECK(GearSpecWord(kHireClassHunter, 0, kHireRoleDps) == "beast");

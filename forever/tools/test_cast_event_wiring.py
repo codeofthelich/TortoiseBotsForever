@@ -33,7 +33,7 @@ class CastEventWiringTest(unittest.TestCase):
 
     def test_unit_overload_counts_after_prepare_accepts(self):
         i = self.spells.index("SpellCastResult spellSuccess = spell->prepare(targets);")
-        refused = self.spells.index("if (spellSuccess != SPELL_CAST_OK)", i)
+        refused = self.spells.index("if (spellSuccess != SPELL_CAST_OK && !wandShootQueued)", i)
         note = self.spells.index("NoteCastEvent(pSpellInfo, target);", i)
         self.assertGreater(note, refused)
         self.assertLess(note, self.spells.index("PlayAttackEmote(6);", i))

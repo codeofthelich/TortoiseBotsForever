@@ -380,6 +380,87 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     return 2;
 }
 
+bool ai::StandPullLeashHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, bool standLeash,
+    StandPullLeash const& leashIn, bool tankFighting, uint64_t tankTarget)
+{
+    if (!ai || !bot || !target || !target->IsInWorld() || target->GetMapId() != bot->GetMapId() ||
+        sServerFacade.IsFriendlyTo(bot, target))
+        return false;
+    bool const tank = PlayerbotAI::IsTank(bot, true);
+    if (tank)
+    {
+        ai::StandChaseVeto veto;
+        if (TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto) && veto.on)
+            return true;
+    }
+    if (!standLeash)
+    {
+        if (!tank)
+            return false;
+        ai::HoldTankLeash hold;
+        if (!TortoiseBots::run::HoldLeashOfTank(bot, hold))
+            return false;
+        return ai::HoldTankReach(hold, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) !=
+            ai::StandPullReach::Free;
+    }
+    StandPullLeash leash = leashIn;
+    leash.on = true;
+    StandPullReachFacts facts;
+    facts.tankFighting = tankFighting;
+    if (tank)
+    {
+        facts.tx = target->GetPositionX();
+        facts.ty = target->GetPositionY();
+        facts.tz = target->GetPositionZ();
+        Unit* const victim = target->GetVictim();
+        Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
+        facts.fleeing = TortoiseBots::run::UnitIsFleeing(target);
+        if (StandPullTankReach(leash, facts) != StandPullReach::Free)
+            return true;
+        ai::HoldTankLeash hold;
+        if (!TortoiseBots::run::HoldLeashOfTank(bot, hold))
+            return false;
+        return ai::HoldTankReach(hold, facts.tx, facts.ty, facts.tz) != StandPullReach::Free;
+    }
+    facts.melee = !ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot, true);
+    facts.bx = bot->GetPositionX();
+    facts.by = bot->GetPositionY();
+    facts.bz = bot->GetPositionZ();
+    facts.tx = target->GetPositionX();
+    facts.ty = target->GetPositionY();
+    facts.tz = target->GetPositionZ();
+    facts.reachYd = reachYd;
+    facts.tanksTarget = tankTarget && tankTarget == TortoiseBots::guid::Key(target->GetGUID());
+    Unit* const victim = target->GetVictim();
+    Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+    facts.targetHitsParty = victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner));
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    StandPullReach verdict = StandPullLeashReach(leash, facts, wx, wy, wz);
+    if (verdict == StandPullReach::Free)
+        return false;
+    if (facts.targetHitsParty || (facts.melee && facts.tanksTarget))
+    {
+        bool const here = verdict == StandPullReach::Hold;
+        if (!StandPullPointSees(bot, target, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz))
+        {
+            facts.pointSees = false;
+            verdict = StandPullLeashReach(leash, facts, wx, wy, wz);
+            if (verdict == StandPullReach::Free)
+                return false;
+        }
+    }
+    if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
+    {
+        bool const here = verdict == StandPullReach::Hold;
+        bool const endRinged = StandLeashEndRinged(ai, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
+        verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
+        if (verdict == StandPullReach::Free)
+            return false;
+    }
+    return verdict == StandPullReach::Hold;
+}
+
 bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
 {
     if (!ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat())
