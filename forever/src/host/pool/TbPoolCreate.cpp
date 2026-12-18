@@ -437,6 +437,13 @@ Step MakeOne(State& s)
         }
         return Step::Retry;
     }
+    if (!world::IsForeverPair(composition.race, composition.klass))
+    {
+        s.stop = Trinity::StringFormat("the pool rolled race {} class {}, which Forever does not offer",
+            unsigned(composition.race), unsigned(composition.klass));
+        TC_LOG_ERROR("tortoisebots", "TortoiseBots: pool create stopped: {}", s.stop);
+        return Step::Failed;
+    }
     std::string const name = PickBotCharacterName(composition.race, composition.klass, gender);
     // The name is settled before any account is made: the core's own name rules, then the characters table.
     if (name.empty() || !TbPoolDb::CheckPlayerName(name))
