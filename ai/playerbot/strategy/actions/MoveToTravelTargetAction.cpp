@@ -602,8 +602,26 @@ bool MoveToTravelTargetAction::TravelLegChainDue(PlayerbotAI* ai, Player* bot)
             return false;
 
     Movement::MoveSpline const& spline = *bot->movespline;
-    // The core does not keep the spline's name, so no leg is recognised as the action's own.
-    return TravelLegChainDecide(false, spline.timePassed(), spline.Initialized(), spline.Finalized())
+    if (!spline.Initialized() || spline.Finalized())
+        return false;
+    bool const ownLeg = lastMove.splineId != 0 && spline.GetId() == lastMove.splineId;
+    if (!ownLeg || !lastMove.splineTravel)
+        return false;
+    // A leg that already ends at the travel destination must not chain: dispatching again would relaunch the
+    // same final walk in the tail window instead of simply arriving.
+    if (TravelTarget* target = AI_VALUE(TravelTarget*, "travel target"))
+    {
+        WorldPosition const& dest = *target->getPosition();
+        G3D::Vector3 const& fin = spline.FinalDestination();
+        float const dx = fin.x - dest.getX(), dy = fin.y - dest.getY(), dz = fin.z - dest.getZ();
+        if (dest.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
+            return false;
+    }
+    // A short leg cannot chain: every new dispatch to the same destination would still have <= 1.5 s left, so the
+    // action would chain again next turn (every ~100 ms) and replace the spline non-stop until arrival.
+    if (spline.Duration() <= 2 * TRAVEL_LEG_CHAIN_REMAIN_MS)
+        return false;
+    return TravelLegChainDecide(ownLeg, spline.timeRemaining(), spline.Initialized(), spline.Finalized())
         == TravelLegChainVerdict::Chain;
 }
 
@@ -1964,7 +1982,27 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         return true;
 
     TravelNodeMap::LastRouteFail().clear();
+    bool const wasMoving = bot->isMoving();
+    int32 const remainBefore = (bot->movespline && bot->movespline->Initialized() && !bot->movespline->Finalized())
+        ? bot->movespline->timeRemaining() : -1;
     bool canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
+    if (canMove)
+    {
+        // Record the travel destination itself (not this leg's staging point, e.g. a lift foot on the way): a
+        // replacement order is told by the target changing, not by the leg ending somewhere else.
+        LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
+        lastMove.travelDestSet = true;
+        lastMove.travelDestMapId = location.GetMapId();
+        lastMove.travelDestX = location.getX();
+        lastMove.travelDestY = location.getY();
+        lastMove.travelDestZ = location.getZ();
+    }
+    // Debug for the walk stutter: a travel move dispatched while the previous spline was still walking. Remaining
+    // <= 1500 ms is the intended tail chain (routine, unlogged); anything larger is the old mid-walk re-dispatch
+    // that made a mini-step and is logged.
+    if (canMove && wasMoving && remainBefore > TRAVEL_LEG_CHAIN_REMAIN_MS)
+        sPlayerbotAIConfig.logEvent(ai, "TravelMidWalk", purpose,
+            "remain=" + std::to_string(remainBefore) + " dist=" + std::to_string((int)botLocation.distance(location)));
 
     // A move that reports success while the bot does not displace (a spline
     // launched into geometry, a collapsed shortcut) fills the failure budget
@@ -2217,9 +2255,30 @@ bool MoveToTravelTargetAction::isUseful()
     // realm). Pure walk legs only: the helper refuses combat, flight paths,
     // mounts, swimming, transports, dungeon and group-wait moves.
     bool const legChainDue = bot->isMoving() && TravelLegChainDue(ai, bot);
-    if (MEM_AI_VALUE(WorldPosition, "current position")->LastChangeDelay() < 10)
-        if (bot->isMoving() && !legChainDue)
-            return false;
+    // A replacement travel order interrupts the leg still walking: its destination is not the one the current
+    // leg was dispatched to, so Execute may dispatch it in this turn instead of finishing the old walk first.
+    bool newTravelOrder = false;
+    if (bot->isMoving() && !legChainDue)
+    {
+        LastMovement const& lastMove = AI_VALUE(LastMovement&, "last movement");
+        // Only the travel leg this order replaces may be interrupted: a spline another action launched
+        // (loot, service, combat) is not this leg, whatever destination it was dispatched to.
+        bool const onTravelLeg = lastMove.splineTravel && lastMove.splineId != 0 && bot->movespline &&
+            bot->movespline->Initialized() && !bot->movespline->Finalized() &&
+            bot->movespline->GetId() == lastMove.splineId;
+        if (onTravelLeg && lastMove.travelDestSet)
+        {
+            TravelTarget* target = AI_VALUE(TravelTarget*, "travel target");
+            WorldPosition const& dest = *target->getPosition();
+            WorldPosition const dispatched(lastMove.travelDestMapId, lastMove.travelDestX, lastMove.travelDestY, lastMove.travelDestZ);
+            newTravelOrder = dest.GetMapId() != lastMove.travelDestMapId || dest.distance(dispatched) > 1.0f;
+        }
+    }
+    // Never re-dispatch a travel leg mid-walk: a new dispatch makes the core stop the live player spline and
+    // relaunch, which read as a little step every MaxWaitForMove. The previous guard checked a position timestamp
+    // that only moves once a minute (CurrentPositionValue.minChangeInterval = 60), so it stopped protecting after 10 s.
+    if (bot->isMoving() && !legChainDue && !newTravelOrder)
+        return false;
 
     if (!AI_VALUE(bool, "can move around"))
         return false;
