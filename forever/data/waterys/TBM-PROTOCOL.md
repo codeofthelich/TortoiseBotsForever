@@ -47,7 +47,7 @@ Direction follows the player: **C→S** is the addon asking, **S→C** is the mo
 | `TBM:TRANSPORT|<channel>` | `party`, `whisper`, or `none` | Use `PARTY` addon messages (`party`), self-whispered addon messages (`whisper`), or fall back to chat (`none`; older addons treat anything other than `party` as chat fallback) |
 | `TBM:PROTO|<protocol>|<minAddonProtocol>` | int, int | Module protocol level and the oldest addon protocol it accepts |
 | `TBM:VERSION|<version>` | e.g. `v2.4.1`, or a dated build id | Module version (semantic = shown in the header) |
-| `TBM:CAPS|<cap>[,<cap>]…` | capability tokens | Features the module offers; each line replaces the whole set |
+| `TBM:CAPS|<cap>[,<cap>]…` | capability tokens | Features the module offers; each line replaces the whole set. `min-addon=1.1.0` names the oldest addon release accepted without the GameMaster-only `.tb` chat fallback |
 | `TBM:LATEST|<moduleVersion>\|<addonVersion>` | versions or `-` | Newest releases known to the module; drives the update hint |
 
 Capability tokens the addon gates on: `order`, `order-steps`, `guild-order-steps`,

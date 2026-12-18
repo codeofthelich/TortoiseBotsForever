@@ -1315,7 +1315,10 @@ void TravelPath::ClipBeforePack(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
     if (fullPath.empty() || ignoreEnemyTargets || !mover->IsAlive())
         return;
 
-    if (ai->IsStateActive(BotState::BOT_STATE_COMBAT) || mover->IsInCombat())
+    // A bot in the combat engine only to join its leader's fight is not in
+    // core combat yet; its follow route still stops for an unpulled pack it
+    // would actually pull.
+    if (mover->IsInCombat())
         return;
 
     AiObjectContext* context = ai->GetAiObjectContext();

@@ -150,6 +150,7 @@ namespace ai
             creators["reach cc"] = [](PlayerbotAI* ai) { return new ReachCcAction(ai); };
             creators["reach melee"] = [](PlayerbotAI* ai) { return new ReachMeleeAction(ai); };
             creators["reach pull"] = [](PlayerbotAI* ai) { return new ReachPullAction(ai); };
+            creators["reach leader"] = [](PlayerbotAI* ai) { return new ReachLeaderFightAction(ai); };
             creators["reach party member to heal"] = [](PlayerbotAI* ai) { return new ReachPartyMemberToHealAction(ai); };
             creators["reach party member to resurrect"] = [](PlayerbotAI* ai) { return new ReachPartyMemberToResurrectAction(ai); };
             creators["reach party member for totem"] = [](PlayerbotAI* ai) { return new ReachPartyMemberForTotemAction(ai); };
