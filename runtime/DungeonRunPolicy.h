@@ -35352,6 +35352,8 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
             if (!q.stockMs)
                 q.stockMs = 1; // the wait's start marker: each later tick adds its own time, a retried buy's flight too
             q.stockRetryMs = 0;
+            // The retried buy walks again: re-issue the passive hold first so the carrier stays passive on it too.
+            q.held = false;
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
             r.note = what + ": " + f.taskText + ": waiting for the restock";
@@ -35367,12 +35369,16 @@ inline void QuestStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t d
         if (q.buying)
         {
             q.buying = false;
+            // The carrier walks to the NPC next: re-issue the passive hold first so it stays passive on that walk too.
+            q.held = false;
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
             r.note = what + ": " + f.taskText + "; turning it in";
             return;
         }
         ++q.cycle;
+        // The next turn-in's vendor walk also starts from passive: re-issue the hold before it.
+        q.held = false;
         q.buying = true;
         r.orderSent = false;
         EnterPhase(r, Phase::Begin);

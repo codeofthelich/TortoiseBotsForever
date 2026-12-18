@@ -826,7 +826,12 @@ bool EngagePartyAttackerForLead(Player* bot, PlayerbotAI* ai, std::vector<PartyA
         sLog.outString("TortoiseBots: %s engages %s (entry %u) on %s%s", bot->GetName().c_str(), pick.unit->GetName().c_str(),
             pick.unit->GetEntry(), pick.victim->GetName().c_str(), engaged ? "" : " (refused)");
         if (engaged)
+        {
+            // An autonomous lead engagement is a run-issued attack like an ordered one: mark it so the combat
+            // logic treats the target as the run's, not as a player's explicit order.
+            MarkRunAttackTarget(ai, true, pick.unit->GetGUID());
             return true;
+        }
     }
     return false;
 }
