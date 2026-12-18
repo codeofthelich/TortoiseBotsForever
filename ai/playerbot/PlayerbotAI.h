@@ -605,6 +605,10 @@ public:
     // `site` names the caller in the CastCancel row (null: the choke point's own "ai"), `movedYd` the distance its
     // cancel moves the bot.
     void InterruptSpell(bool withMeleeAndAuto = true, const char* site = nullptr, float movedYd = 0.0f);
+    // A bot that walks ends its own channel when that channel breaks on movement (Cannibalize, Drain Life, ...): a
+    // player's client move does that through the core, a server-side spline does not, so the channel ran on while
+    // the bot walked. Returns true when a channel was cancelled.
+    bool InterruptMoveBreakingChannel(const char* site = nullptr, float movedYd = 0.0f);
     bool RemoveAura(const std::string& name);
     void RemoveShapeshift();
     void WaitForSpellCast(Spell *spell);
