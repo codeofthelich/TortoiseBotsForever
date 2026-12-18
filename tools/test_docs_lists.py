@@ -24,6 +24,8 @@ class DocsListsTest(unittest.TestCase):
         result = run_tool(REPO, "--check")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("up to date", result.stdout)
+        reference = (REPO / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+        self.assertIn("Darkmaster Gandling (1853)", reference)
 
     def test_rewrites_blocks_and_check_fails_when_stale(self):
         with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
@@ -92,11 +94,12 @@ class DocsListsTest(unittest.TestCase):
                 "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
                 "('new_plan', 999, 'plan v1, draft (not live-checked)');\n"
                 "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
-                "('new_plan', 0, 0, 'boss', 100, '', 'boss');\n",
+                "('new_plan', 0, 0, 'boss', 100, '', 'boss'),\n"
+                "('new_plan', 0, 1, 'boss', 101, '', 'final encounter');\n",
                 encoding="utf-8")
             (root / "data/boss").mkdir(parents=True)
             (root / "data/boss/names.json").write_text(json.dumps({
-                "creatures": {"100": {"name": "Test Boss"}},
+                "creatures": {"100": {"name": "Test Boss"}, "101": {"name": "Final Boss"}},
             }), encoding="utf-8")
             (root / "data/boss/boss_abilities.csv").write_text(
                 "map,boss,row,key,a,b,c,d,source\n", encoding="utf-8")
@@ -112,7 +115,7 @@ class DocsListsTest(unittest.TestCase):
             self.assertNotIn("play-dungeons-old", manifest)
             self.assertNotIn("  - id: stale", manifest)
             reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
-            self.assertIn("| New Instance | 999 | `new_plan` | Test Boss (100) | Proven: full run, level 20, 2026-01-02 |", reference)
+            self.assertIn("| New Instance | 999 | `new_plan` | Test Boss (100), Final Boss (101) | Proven: full run, level 20, 2026-01-02 |", reference)
             self.assertNotIn("| Old | 1 |", reference)
             self.assertIn("Prose after the table.", reference)
             raids = (root / "docs/play/dungeons-and-raids.md").read_text(encoding="utf-8")
@@ -132,6 +135,14 @@ class DocsListsTest(unittest.TestCase):
             self.assertEqual(restored.returncode, 0, restored.stdout)
             self.assertIn("Test Boss (100)",
                           (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8"))
+
+            guide = root / "docs/play/dungeons/new.md"
+            guide.write_text(guide.read_text(encoding="utf-8").replace("map: 999", "map: 998"),
+                             encoding="utf-8")
+            mismatch = run_tool(root)
+            self.assertNotEqual(mismatch.returncode, 0, mismatch.stdout)
+            self.assertIn("new_plan", mismatch.stdout)
+            self.assertIn("map", mismatch.stdout)
 
 
 if __name__ == "__main__":

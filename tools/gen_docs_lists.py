@@ -24,6 +24,8 @@ from pathlib import Path
 
 import yaml
 
+from docs_blocks import PLAYER_ROW, WANT_ROW
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_ROOT = HERE.parent
 
@@ -233,11 +235,8 @@ def default_status(comment):
 
 def default_bosses(plan, rows, names):
     steps = [(key, rows[key]) for key in sorted(rows) if rows[key].get("kind") == "boss"]
-    has_named_boss = any("boss" in str(step.get("comment", "")).lower() for _key, step in steps)
     picked = []
     for _key, step in steps:
-        if has_named_boss and "boss" not in str(step.get("comment", "")).lower():
-            continue
         entry = int(step["entry"])
         try:
             name = names[entry]
@@ -271,7 +270,13 @@ def build_models(root):
             model["reference_name"] = model["name"]
         if "status" not in model or not model["status"]:
             model["status"] = default_status(shipped[plan][2])
-        model["map"] = str(shipped[plan][1])
+        sql_map = int(shipped[plan][1])
+        if "map" in model and str(model["map"]).strip():
+            authored = str(model["map"]).strip()
+            if not authored.isdigit() or int(authored) != sql_map:
+                raise ValueError("%s: map %s does not match plan %s's SQL map %d" % (
+                    model.get("file", plan), model["map"], plan, sql_map))
+        model["map"] = str(sql_map)
         models[plan] = model
     return guides, models
 
@@ -297,10 +302,6 @@ def replace_rows(text, predicate, body, path, what):
     body_lines = body.splitlines()
     out = lines[:hits[0]] + body_lines + lines[hits[-1] + 1:]
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
-
-WANT_ROW = re.compile(r"^\| Run .+ with a bot party \| \[.+ guide\]\(play/dungeons/[^)]+\) \|$", re.I)
-PLAYER_ROW = re.compile(r"^\| \[.+ guide\]\(play/dungeons/[^)]+\) \| .+ \|$", re.I)
 
 
 def render_documents(root):
