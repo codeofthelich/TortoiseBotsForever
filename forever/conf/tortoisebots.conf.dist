@@ -1304,10 +1304,10 @@ TortoiseBots.Run.EnterServerAreaTriggers = 0
 #                     row's item, waits for a restock when the vendor is sold out), then accepts and turns the quest in at
 #                     the row's NPC `param` times and waits for the row's object to read its wanted state. Off, a `quest`
 #                     row pauses with "quest steps off" and the run does nothing else for it.
-#        Default:     0
+#        Default:     1
 #
 
-TortoiseBots.Run.QuestSteps = 0
+TortoiseBots.Run.QuestSteps = 1
 
 #
 #    --- BG (BATTLEGROUNDS-SPEC.md, round BG1) ---

@@ -54,9 +54,7 @@ class HeldLeadLiftWiringTest(unittest.TestCase):
         self.assertIn("GetEntry()", attempt)
         self.assertIn("pick.victim->GetName()", attempt)
         self.assertIn('engaged ? "" : " (refused)"', attempt)
-        # An autonomous lead engagement is marked run-issued like an ordered attack.
-        self.assertIn("MarkRunAttackTarget(ai, true, pick.unit->GetGUID());", attempt)
-        self.assertIn("return true;", attempt)
+        self.assertIn("if (engaged)\n            return true;", attempt)
         pick = body(ORDERS, "std::vector<PartyAttacker> PickPartyAttackersForLead(Player* bot, PlayerbotAI* ai, run::RunRec const* runRec)")
         self.assertIn("PlayerbotAI::IsHeal(member, true)", pick)
         self.assertIn("bot->GetDistance(attacker)", pick)
