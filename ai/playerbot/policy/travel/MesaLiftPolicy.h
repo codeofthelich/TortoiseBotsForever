@@ -6,14 +6,9 @@
 
 // Pure policy for the lifts (Undercity, Thunder Bluff, Freewind Post, the
 // Great Lift).
-// The core keeps lifts as static objects and never carries a passenger: a
-// player rides because the client animates the car from the server clock and
-// reports its own position. A bot has no client, so it walked to the foot of
-// a mesa and gave up (#1478), or stood in the Undercity throne room. The
-// module rides for it: the car's height follows the client animation
-// (the client transport animation table, below) at phase server-ms-time % period, the bot
-// boards a car parked at its level and steps off when the car parks at the
-// other one. The world-facing part lives in MoveToTravelTargetAction.
+// The animation table supplies the stop heights and timing. For lifts
+// using native passengers, the live platform also confirms the stop and
+// the core carries the bot. The other lifts use the animation for movement.
 
 namespace ai
 {
@@ -144,6 +139,7 @@ namespace ai
         char const* name;
         LiftCar const* cars;
         int carCount;
+        bool nativePassengers = false;
     };
 
     // A place a lift leads into: within radius of the centre, above splitZ
@@ -173,15 +169,15 @@ namespace ai
     inline constexpr LiftCar kUndercityEastCar[] = { { 20652, 1595.26f, 188.64f, -40.78f, kUndercityEast, 6 } };
     inline constexpr LiftCar kUndercityWestCar[] = { { 20655, 1544.24f, 240.77f, -40.78f, kUndercityWest, 7 } };
 
-    inline constexpr MesaLift kFreewindLifts[] = { { "Freewind Post", kFreewindCars, 2 } };
+    inline constexpr MesaLift kFreewindLifts[] = { { "Freewind Post", kFreewindCars, 2, true } };
     inline constexpr MesaLift kThunderBluffLifts[] = {
-        { "Thunder Bluff west", kTbWestCars, 2 },
-        { "Thunder Bluff east", kTbEastCars, 2 },
+        { "Thunder Bluff west", kTbWestCars, 2, true },
+        { "Thunder Bluff east", kTbEastCars, 2, true },
     };
     inline constexpr MesaLift kUndercityLifts[] = {
-        { "Undercity north", kUndercityNorthCar, 1 },
-        { "Undercity east", kUndercityEastCar, 1 },
-        { "Undercity west", kUndercityWestCar, 1 },
+        { "Undercity north", kUndercityNorthCar, 1, true },
+        { "Undercity east", kUndercityEastCar, 1, true },
+        { "Undercity west", kUndercityWestCar, 1, true },
     };
 
     // Freewind NPCs stand at z 89-90, the needles floor below at z -60..-45.
@@ -231,7 +227,7 @@ namespace ai
         { 11898, -4665.43f, -1827.67f, 85.41f, kFreewindDown, 14 },
         { 11899, -4670.77f, -1849.61f, -44.14f, kFreewindUp, 13 },
     };
-    inline constexpr MesaLift kGreatLift[] = { { "Great Lift", kGreatLiftCars, 2 } };
+    inline constexpr MesaLift kGreatLift[] = { { "Great Lift", kGreatLiftCars, 2, true } };
     inline constexpr ZoneLift kZoneLifts[] = {
         { kGreatLift, 1, kBarrensZone, kThousandNeedlesZone, 40.0f },
     };
