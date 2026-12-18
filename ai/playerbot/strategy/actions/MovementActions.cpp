@@ -773,8 +773,7 @@ bool PathTurnSegmentOnMesh(Player* bot, G3D::Vector3 const& from, G3D::Vector3 c
         return false;
     dtNavMeshQuery const* query = navMesh.Query();
     TerrainInfo const* terrain = bot->FindMap() ? bot->FindMap()->GetTerrain() : nullptr;
-    float level = 0.0f, floorZ = 0.0f;
-    bool const swim = terrain && SwimWaterAt(terrain, from.x, from.y, from.z, bot->GetCollisionHeight(), level, floorZ);
+    bool const swim = terrain && RunSwimWaterAt(terrain, from.x, from.y, from.z);
     dtQueryFilter filter;
     filter.setIncludeFlags(swim ? NAV_WATER : (NAV_GROUND | NAV_ROAD));
     filter.setExcludeFlags(NAV_MAGMA_SLIME | NAV_GROUND_STEEP | (swim ? 0 : NAV_WATER));
