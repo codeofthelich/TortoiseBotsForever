@@ -113,9 +113,12 @@ def load_reference(root, guides):
             raise ValueError("%s: %s already has a guide; remove the reference file" % (path.relative_to(root), plan))
         if plan in plans:
             raise ValueError("duplicate reference entry for plan %s" % plan)
-        for field in ("name", "group", "order"):
+        for field in ("name", "group", "order", "map"):
             if field not in data:
                 raise ValueError("%s: missing %s" % (path.relative_to(root), field))
+        if data["group"] not in ("dungeon", "raid"):
+            raise ValueError("%s: unknown group %r (expected dungeon or raid)" % (
+                path.relative_to(root), data["group"]))
         data["plan"] = plan
         data["order"] = int(data["order"])
         data["file"] = path.relative_to(root).as_posix()
@@ -248,6 +251,53 @@ def default_bosses(plan, rows, names):
     return ", ".join(picked)
 
 
+def known_step_entries(rows):
+    """Every creature entry a plan step names (the step's own entry and its `entries` adds)."""
+    known = set()
+    for step in rows.values():
+        value = step.get("entry")
+        if value is not None:
+            try:
+                known.add(int(value))
+            except (TypeError, ValueError):
+                pass
+        for part in str(step.get("entries") or "").split(","):
+            part = part.strip()
+            if part.isdigit():
+                known.add(int(part))
+    return known
+
+
+def validate_bosses(plan, override, rows):
+    """An authored boss list must name the plan's `boss` steps in order; extra notes must name step entries."""
+    boss_entries = [int(rows[key]["entry"]) for key in sorted(rows)
+                    if rows[key].get("kind") == "boss"]
+    if not boss_entries:
+        return
+    mentioned = [int(value) for value in re.findall(r"\(\s*(\d+)", str(override))]
+    boss_set = set(boss_entries)
+    listed = [entry for entry in mentioned if entry in boss_set]
+    if listed != boss_entries:
+        raise ValueError("%s: bosses override lists %s, the plan's boss steps are %s" % (
+            plan, listed, boss_entries))
+    known = known_step_entries(rows) | boss_set
+    unknown = [entry for entry in mentioned if entry not in known]
+    if unknown:
+        raise ValueError("%s: bosses override names entries not in the plan: %s" % (
+            plan, ", ".join(str(entry) for entry in unknown)))
+
+
+def yaml_scalar(value):
+    """A one-line YAML scalar that parses back to `value` (JSON-style quoted if it contains a newline)."""
+    text = str(value)
+    if "\n" in text:
+        return json.dumps(text)
+    dumped = yaml.safe_dump(text, allow_unicode=True, width=100000)
+    if dumped.endswith("\n...\n"):
+        dumped = dumped[:-5]
+    return dumped.rstrip("\n")
+
+
 def build_models(root):
     P, T = _tool_paths(root)
     guides = load_guides(root)
@@ -266,16 +316,17 @@ def build_models(root):
         row = rows_for(plan)
         if "bosses" not in model or not model["bosses"]:
             model["bosses"] = default_bosses(plan, row, names)
+        else:
+            validate_bosses(plan, model["bosses"], row)
         if "reference_name" not in model or not model["reference_name"]:
             model["reference_name"] = model["name"]
         if "status" not in model or not model["status"]:
             model["status"] = default_status(shipped[plan][2])
         sql_map = int(shipped[plan][1])
-        if "map" in model and str(model["map"]).strip():
-            authored = str(model["map"]).strip()
-            if not authored.isdigit() or int(authored) != sql_map:
-                raise ValueError("%s: map %s does not match plan %s's SQL map %d" % (
-                    model.get("file", plan), model["map"], plan, sql_map))
+        authored = str(model.get("map", "")).strip()
+        if not authored.isdigit() or int(authored) != sql_map:
+            raise ValueError("%s: map %s does not match plan %s's SQL map %d" % (
+                model.get("file", plan), model.get("map"), plan, sql_map))
         model["map"] = str(sql_map)
         models[plan] = model
     return guides, models
@@ -304,7 +355,7 @@ def replace_rows(text, predicate, body, path, what):
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
-def render_documents(root):
+def render_documents(root, originals=None):
     guides, models = build_models(root)
     guide_list = sorted(guides.values(), key=lambda g: (g["order"], g["plan"]))
     plans = sorted(models.values(),
@@ -329,10 +380,7 @@ def render_documents(root):
         manifest_rows.append("  - id: %s" % guide["id"])
         manifest_rows.append("    path: %s" % guide["docs_path"])
         manifest_rows.append("    category: %s" % guide["category"])
-        summary = str(guide["summary"])
-        if ": " in summary or "\n" in summary or summary.startswith(("-", "?", ":", "!")):
-            summary = json.dumps(summary)
-        manifest_rows.append("    summary: %s" % summary)
+        manifest_rows.append("    summary: %s" % yaml_scalar(guide["summary"]))
 
     guide_bullets = []
     for guide in guide_list:
@@ -352,9 +400,15 @@ def render_documents(root):
                 model["bosses"], model["status"]))
         return rows
 
+    def read_doc(rel):
+        text = (root / rel).read_text(encoding="utf-8")
+        if originals is not None:
+            originals[rel] = text
+        return text
+
     docs = {}
     readme_path = root / "docs" / "README.md"
-    text = readme_path.read_text(encoding="utf-8")
+    text = read_doc("docs/README.md")
     text = replace_rows(text, lambda line: bool(WANT_ROW.match(line)), "\n".join(want_rows),
                         "docs/README.md", "guide want")
     text = replace_rows(text, lambda line: bool(PLAYER_ROW.match(line)), "\n".join(player_rows),
@@ -362,21 +416,21 @@ def render_documents(root):
     docs["docs/README.md"] = text
 
     manifest_path = root / "docs" / "manifest.yaml"
-    text = manifest_path.read_text(encoding="utf-8")
+    text = read_doc("docs/manifest.yaml")
     text = replace_block(text, YAML_MARKER.format(indent="  ", kind="BEGIN", name="generated: dungeon-guides"),
                          YAML_MARKER.format(indent="  ", kind="END", name="generated: dungeon-guides"),
                          "\n".join(manifest_rows), "docs/manifest.yaml")
     docs["docs/manifest.yaml"] = text
 
     raids_path = root / "docs" / "play" / "dungeons-and-raids.md"
-    text = raids_path.read_text(encoding="utf-8")
+    text = read_doc("docs/play/dungeons-and-raids.md")
     text = replace_block(text, MARKER.format(kind="BEGIN", name="generated: dungeon-guides"),
                          MARKER.format(kind="END", name="generated: dungeon-guides"),
                          "\n".join(guide_bullets), "docs/play/dungeons-and-raids.md")
     docs["docs/play/dungeons-and-raids.md"] = text
 
     reference_path = root / "docs" / "play" / "dungeon-reference.md"
-    text = reference_path.read_text(encoding="utf-8")
+    text = read_doc("docs/play/dungeon-reference.md")
     dungeon_table = "\n".join([
         "| Dungeon | Map | Plan | Bosses in plan order | Run status |",
         "| :--- | :---: | :--- | :--- | :--- |",
@@ -401,8 +455,9 @@ def main(argv=None):
     parser.add_argument("--root", default=str(DEFAULT_ROOT), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
+    originals = {}
     try:
-        docs = render_documents(root)
+        docs = render_documents(root, originals)
     except ValueError as error:
         print("gen_docs_lists: %s" % error, file=sys.stderr)
         return 2
@@ -423,12 +478,25 @@ def main(argv=None):
             return 1
         print("gen_docs_lists: up to date (%d docs)" % len(docs))
         return 0
+    # The render read each file once; reject a save that landed before any output is written.
+    changed_while_rendering = []
+    for rel, original in originals.items():
+        path = root / rel
+        try:
+            current = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            current = None
+        if current != original:
+            changed_while_rendering.append(rel)
+    if changed_while_rendering:
+        for rel in changed_while_rendering:
+            print("gen_docs_lists: %s changed while rendering; refusing to overwrite" % rel,
+                  file=sys.stderr)
+        return 2
     changed = []
     for rel, text in docs.items():
-        path = root / rel
-        previous = path.read_text(encoding="utf-8") if path.exists() else None
-        if previous != text:
-            path.write_text(text, encoding="utf-8")
+        if originals[rel] != text:
+            (root / rel).write_text(text, encoding="utf-8")
             changed.append(rel)
     if changed:
         for rel in changed:

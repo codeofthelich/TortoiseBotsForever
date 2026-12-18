@@ -2,5 +2,6 @@
   "plan": "scarlet_library",
   "name": "Scarlet Monastery (Library)",
   "group": "dungeon",
-  "order": 20
+  "order": 20,
+  "map": 189
 }

@@ -3,5 +3,6 @@
   "name": "Wailing Caverns",
   "group": "dungeon",
   "order": 2,
+  "map": 43,
   "status": "Mapped (not live-checked)"
 }

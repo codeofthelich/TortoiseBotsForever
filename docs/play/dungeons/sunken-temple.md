@@ -20,7 +20,7 @@ proof_date: 2026-12-16
 proof_note: "cleared; one member died at the Shade"
 players_blurb: "The cleared route, its eight legs, 101 pulls, six bosses, the Jammal'an room and the Eranikus sweep, and the level-54 proof's limits."
 guide_blurb: "the eight legs, 101 pull groups and six bosses, cleared at level 54 (one member died at the Shade)"
-reference_bosses: "Jammal'an the Prophet (5710), Weaver (5720), Dreamscythe (5721), Morphaz (5719), Shade of Eranikus (5709); Atal'alarion (8580) is a statue event hold"
+reference_bosses: "Atal'alarion (8580, statue event hold), Jammal'an the Prophet (5710), Weaver (5720), Dreamscythe (5721), Morphaz (5719), Shade of Eranikus (5709)"
 ---
 
 # Sunken Temple Guide

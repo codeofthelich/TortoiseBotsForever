@@ -2,7 +2,7 @@
 """Tests of the dungeon plans the module ships in forever/sql/world (forever/sql/world/*_tortoisebots_plan_*.sql).
 
 For every plan (its newest file, when an older one is superseded):
-  * its plan row names a map of `EXPECTED_MAPS` (the dungeon-reference page's list), and the header line's leg, step,
+  * its plan row names a map of `reference_maps()` (the dungeon-reference page's list), and the header line's leg, step,
     pull and unit counts are the rows actually in the file (the counts round-trip);
   * its legs are numbered 0.., have a non-empty unique name, its steps are 0.. inside every leg and start at leg 0
     seq 0, and every unit row sits on a step of its plan;
@@ -64,7 +64,18 @@ def _reference_maps():
     return maps
 
 
-EXPECTED_MAPS = _reference_maps()
+_REFERENCE_MAPS = None
+
+
+def reference_maps():
+    """The plan -> map table from the generated reference page, loaded on first use.
+
+    plan_clearance.py imports this module for migration helpers from a root that can be an isolated plan
+    directory (TORTOISEBOTS_ROOT) with no docs tree, so importing must not read the docs."""
+    global _REFERENCE_MAPS
+    if _REFERENCE_MAPS is None:
+        _REFERENCE_MAPS = _reference_maps()
+    return _REFERENCE_MAPS
 
 # The Turtle-route plans: the data/sql export each was derived from, and the source text in its plan row.
 FROM_STEPS = {
@@ -299,10 +310,11 @@ def check(path, map_id):
         for r in T.get(t, (None, []))[1]:
             if c in r and isinstance(r[c], str) and len(r[c]) > w:
                 errs.append(f'{t}.{c} is {len(r[c])} characters (column {w}): {r[c][:40]}...')
-    if plan['plan'] not in EXPECTED_MAPS:
+    reference = reference_maps()
+    if plan['plan'] not in reference:
         errs.append(f"plan {name}: not in the dungeon-reference list")
-    elif map_id != EXPECTED_MAPS[name]:
-        errs.append(f"plan {name}: map {map_id}, the reference lists {EXPECTED_MAPS[name]}")
+    elif map_id != reference[name]:
+        errs.append(f"plan {name}: map {map_id}, the reference lists {reference[name]}")
     for s in steps.values():
         if s['kind'] not in KINDS:
             errs.append(f"unknown step kind {s['kind']} at leg {s['leg']} seq {s['seq']}")
@@ -17845,7 +17857,7 @@ def test_kroldok_leg2_upper_route():
 
     # 4. The changed rows add no clearance error over the plan before the migration.
     last = max(k[1] for k in final_steps if k[0] == 2)
-    new_errors = PC.clearance_errors(final_steps, final_units, EXPECTED_MAPS['kroldok_stronghold'],
+    new_errors = PC.clearance_errors(final_steps, final_units, reference_maps()['kroldok_stronghold'],
                                      scope=PC.scope_rows((2, 5, last)))
     errors.extend(f'kroldok_stronghold: clearance: {e}' for e in new_errors)
 
@@ -18001,9 +18013,9 @@ def test_kroldok_leg4_upper_route():
         errors.append('kroldok_stronghold: a leg 4/5 unit row changed beyond its leg and seq')
 
     # 4. The changed rows add no clearance error over the plan before the migration.
-    new_errors = PC.clearance_errors(final_steps, final_units, EXPECTED_MAPS['kroldok_stronghold'],
+    new_errors = PC.clearance_errors(final_steps, final_units, reference_maps()['kroldok_stronghold'],
                                      scope=PC.scope_rows(4, 5))
-    old_errors = PC.clearance_errors(base_steps, base_units, EXPECTED_MAPS['kroldok_stronghold'],
+    old_errors = PC.clearance_errors(base_steps, base_units, reference_maps()['kroldok_stronghold'],
                                      scope=PC.scope_rows(4, 5))
     errors.extend(f'kroldok_stronghold: clearance: {e}' for e in new_errors if e not in old_errors)
 
@@ -20526,8 +20538,9 @@ def main():
         print('FAIL: g++ is needed for the loader and start checks')
         return 1
     files = shipped()
-    missing = sorted(set(EXPECTED_MAPS) - set(files))
-    extra = sorted(set(files) - set(EXPECTED_MAPS))
+    reference = reference_maps()
+    missing = sorted(set(reference) - set(files))
+    extra = sorted(set(files) - set(reference))
     bad = 0
     for name, (path, map_id) in sorted(files.items()):
         got, n, errs = check(path, map_id)

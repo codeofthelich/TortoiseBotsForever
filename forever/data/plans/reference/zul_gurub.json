@@ -2,5 +2,6 @@
   "plan": "zul_gurub",
   "name": "Zul'Gurub",
   "group": "raid",
-  "order": 7
+  "order": 7,
+  "map": 309
 }

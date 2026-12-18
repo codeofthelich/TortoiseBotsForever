@@ -2,5 +2,6 @@
   "plan": "stratholme_live",
   "name": "Stratholme (live side)",
   "group": "dungeon",
-  "order": 23
+  "order": 23,
+  "map": 329
 }

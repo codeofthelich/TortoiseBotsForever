@@ -16,11 +16,6 @@ tools/observability/web/data/boss_abilities.json merge=tbf-regen
 tools/observability/web/data/trash_abilities.json merge=tbf-regen
 tools/observability/internal/bosstactics/raids.csv merge=tbf-regen
 
-# The three docs list and reference files carry generated rows and blocks inside authored prose. A union
-# merge keeps both sides' prose and rows; tools/regen-after-merge.sh then rebuilds the generated blocks from
-# the per-dungeon front matter and plan SQL. docs/manifest.yaml is authored YAML around a generated block, so
-# it merges normally: authored conflicts stay conflicts, and the regenerator rebuilds the block once the
-# conflict is resolved.
-docs/README.md merge=union
-docs/play/dungeons-and-raids.md merge=union
-docs/play/dungeon-reference.md merge=union
+# The docs list and reference files carry authored YAML front matter and prose around generated rows and
+# blocks, so they merge normally: authored conflicts stay conflicts. After resolving them,
+# tools/regen-after-merge.sh rebuilds the generated blocks from the per-dungeon front matter and plan SQL.

@@ -2,5 +2,6 @@
   "plan": "lower_blackrock_spire",
   "name": "Lower Blackrock Spire",
   "group": "dungeon",
-  "order": 13
+  "order": 13,
+  "map": 229
 }

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Checks tools/gen_docs_lists.py against the repository and a small throwaway fixture."""
+"""Checks tools/gen_docs_lists.py against the repository and small throwaway fixtures."""
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL = REPO / "tools" / "gen_docs_lists.py"
@@ -20,6 +25,98 @@ def run_tool(root, *extra):
 
 
 class DocsListsTest(unittest.TestCase):
+    def make_fixture(self, root, guide_summary="The new guide."):
+        (root / "docs/play/dungeons").mkdir(parents=True)
+        (root / "docs/README.md").write_text(
+            "# Docs\n\n"
+            "| I want to... | Where to go |\n"
+            "| :--- | :--- |\n"
+            "| Other row | [Other](play/other.md) |\n"
+            "| Run Old with a bot party | [Old guide](play/dungeons/old.md) |\n"
+            "| Tail row | [Tail](play/tail.md) |\n\n"
+            "| Page | What you find there |\n"
+            "| :--- | :--- |\n"
+            "| [Old guide](play/dungeons/old.md) | old blurb |\n",
+            encoding="utf-8")
+        (root / "docs/manifest.yaml").write_text(
+            "nodes:\n"
+            "  - id: keep\n"
+            "  # BEGIN generated: dungeon-guides\n"
+            "  - id: stale\n"
+            "  # END generated: dungeon-guides\n",
+            encoding="utf-8")
+        (root / "docs/play/dungeons-and-raids.md").write_text(
+            "# Raids\n\n"
+            "<!-- BEGIN generated: dungeon-guides -->\n"
+            "- [Old](dungeons/old.md): old.\n"
+            "<!-- END generated: dungeon-guides -->\n\n"
+            "Prose after the list.\n",
+            encoding="utf-8")
+        (root / "docs/play/dungeon-reference.md").write_text(
+            "# Reference\n\n"
+            "<!-- BEGIN generated: shipped-plans -->\n"
+            "| Dungeon | Map | Plan | Bosses in plan order | Run status |\n"
+            "| :--- | :---: | :--- | :--- | :--- |\n"
+            "| Old | 1 | `old` | Old Boss (1) | Draft |\n"
+            "<!-- END generated: shipped-plans -->\n\n"
+            "Prose after the table.\n\n"
+            "<!-- BEGIN generated: raid-plans -->\n"
+            "| Raid | Map | Plan | Bosses in plan order | Run status |\n"
+            "| :--- | :---: | :--- | :--- | :--- |\n"
+            "<!-- END generated: raid-plans -->\n",
+            encoding="utf-8")
+        (root / "docs/play/dungeons/new.md").write_text(
+            "---\n"
+            "id: play-dungeons-new\n"
+            "title: New Guide\n"
+            "category: play\n"
+            "summary: %s\n" % json.dumps(guide_summary) +
+            "tags: [guide]\n"
+            "plan: new_plan\n"
+            "map: 999\n"
+            "dungeon: New Instance\n"
+            "order: 1\n"
+            "reference_order: 1\n"
+            "level: 20\n"
+            "proof: full run\n"
+            "proof_date: 2026-01-02\n"
+            'players_blurb: "The new route."\n'
+            'guide_blurb: "one pull, proven at level 20"\n'
+            "---\n\n# New Guide\n",
+            encoding="utf-8")
+        (root / "forever/data/plans/reference").mkdir(parents=True)
+        (root / "forever/data/plans/reference/ref_plan.json").write_text(json.dumps({
+            "plan": "ref_plan",
+            "name": "Ref Instance",
+            "group": "dungeon",
+            "order": 2,
+            "map": 1000,
+        }, indent=2) + "\n", encoding="utf-8")
+        (root / "forever/sql/world").mkdir(parents=True)
+        (root / "forever/sql/world/2026_01_01_00_plan.sql").write_text(
+            "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
+            "('new_plan', 999, 'plan v1, draft (not live-checked)');\n"
+            "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
+            "('new_plan', 0, 0, 'boss', 100, '', 'boss'),\n"
+            "('new_plan', 0, 1, 'boss', 101, '', 'final encounter');\n",
+            encoding="utf-8")
+        (root / "forever/sql/world/2026_01_01_01_tortoisebots_plan_ref_plan.sql").write_text(
+            "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
+            "('ref_plan', 1000, 'plan v1, mapped');\n"
+            "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
+            "('ref_plan', 0, 0, 'boss', 200, '', 'boss');\n",
+            encoding="utf-8")
+        (root / "data/boss").mkdir(parents=True)
+        (root / "data/boss/names.json").write_text(json.dumps({
+            "creatures": {
+                "100": {"name": "Test Boss"},
+                "101": {"name": "Final Boss"},
+                "200": {"name": "Ref Boss"},
+            },
+        }), encoding="utf-8")
+        (root / "data/boss/boss_abilities.csv").write_text(
+            "map,boss,row,key,a,b,c,d,source\n", encoding="utf-8")
+
     def test_committed_docs_lists_are_current(self):
         result = run_tool(REPO, "--check")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -30,79 +127,7 @@ class DocsListsTest(unittest.TestCase):
     def test_rewrites_blocks_and_check_fails_when_stale(self):
         with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
             root = Path(name)
-            (root / "docs/play/dungeons").mkdir(parents=True)
-            (root / "docs/README.md").write_text(
-                "# Docs\n\n"
-                "| I want to... | Where to go |\n"
-                "| :--- | :--- |\n"
-                "| Other row | [Other](play/other.md) |\n"
-                "| Run Old with a bot party | [Old guide](play/dungeons/old.md) |\n"
-                "| Tail row | [Tail](play/tail.md) |\n\n"
-                "| Page | What you find there |\n"
-                "| :--- | :--- |\n"
-                "| [Old guide](play/dungeons/old.md) | old blurb |\n",
-                encoding="utf-8")
-            (root / "docs/manifest.yaml").write_text(
-                "nodes:\n"
-                "  - id: keep\n"
-                "  # BEGIN generated: dungeon-guides\n"
-                "  - id: stale\n"
-                "  # END generated: dungeon-guides\n",
-                encoding="utf-8")
-            (root / "docs/play/dungeons-and-raids.md").write_text(
-                "# Raids\n\n"
-                "<!-- BEGIN generated: dungeon-guides -->\n"
-                "- [Old](dungeons/old.md): old.\n"
-                "<!-- END generated: dungeon-guides -->\n\n"
-                "Prose after the list.\n",
-                encoding="utf-8")
-            (root / "docs/play/dungeon-reference.md").write_text(
-                "# Reference\n\n"
-                "<!-- BEGIN generated: shipped-plans -->\n"
-                "| Dungeon | Map | Plan | Bosses in plan order | Run status |\n"
-                "| :--- | :---: | :--- | :--- | :--- |\n"
-                "| Old | 1 | `old` | Old Boss (1) | Draft |\n"
-                "<!-- END generated: shipped-plans -->\n\n"
-                "Prose after the table.\n\n"
-                "<!-- BEGIN generated: raid-plans -->\n"
-                "| Raid | Map | Plan | Bosses in plan order | Run status |\n"
-                "| :--- | :---: | :--- | :--- | :--- |\n"
-                "<!-- END generated: raid-plans -->\n",
-                encoding="utf-8")
-            (root / "docs/play/dungeons/new.md").write_text(
-                "---\n"
-                "id: play-dungeons-new\n"
-                "title: New Guide\n"
-                "category: play\n"
-                "summary: The new guide.\n"
-                "tags: [guide]\n"
-                "plan: new_plan\n"
-                "map: 999\n"
-                "dungeon: New Instance\n"
-                "order: 1\n"
-                "reference_order: 1\n"
-                "level: 20\n"
-                "proof: full run\n"
-                "proof_date: 2026-01-02\n"
-                'players_blurb: "The new route."\n'
-                'guide_blurb: "one pull, proven at level 20"\n'
-                "---\n\n# New Guide\n",
-                encoding="utf-8")
-            (root / "forever/data/plans/reference").mkdir(parents=True)
-            (root / "forever/sql/world").mkdir(parents=True)
-            (root / "forever/sql/world/2026_01_01_00_plan.sql").write_text(
-                "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
-                "('new_plan', 999, 'plan v1, draft (not live-checked)');\n"
-                "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
-                "('new_plan', 0, 0, 'boss', 100, '', 'boss'),\n"
-                "('new_plan', 0, 1, 'boss', 101, '', 'final encounter');\n",
-                encoding="utf-8")
-            (root / "data/boss").mkdir(parents=True)
-            (root / "data/boss/names.json").write_text(json.dumps({
-                "creatures": {"100": {"name": "Test Boss"}, "101": {"name": "Final Boss"}},
-            }), encoding="utf-8")
-            (root / "data/boss/boss_abilities.csv").write_text(
-                "map,boss,row,key,a,b,c,d,source\n", encoding="utf-8")
+            self.make_fixture(root)
 
             first = run_tool(root)
             self.assertEqual(first.returncode, 0, first.stdout)
@@ -116,6 +141,7 @@ class DocsListsTest(unittest.TestCase):
             self.assertNotIn("  - id: stale", manifest)
             reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
             self.assertIn("| New Instance | 999 | `new_plan` | Test Boss (100), Final Boss (101) | Proven: full run, level 20, 2026-01-02 |", reference)
+            self.assertIn("| Ref Instance | 1000 | `ref_plan` | Ref Boss (200) | Mapped (not live-checked) |", reference)
             self.assertNotIn("| Old | 1 |", reference)
             self.assertIn("Prose after the table.", reference)
             raids = (root / "docs/play/dungeons-and-raids.md").read_text(encoding="utf-8")
@@ -143,6 +169,103 @@ class DocsListsTest(unittest.TestCase):
             self.assertNotEqual(mismatch.returncode, 0, mismatch.stdout)
             self.assertIn("new_plan", mismatch.stdout)
             self.assertIn("map", mismatch.stdout)
+
+    def test_concurrent_save_during_render_is_not_overwritten(self):
+        sys.path.insert(0, str(REPO / "tools"))
+        import gen_docs_lists
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            original_render = gen_docs_lists.render_documents
+
+            def render_then_save(path, *args):
+                result = original_render(path, *args)
+                readme = root / "docs/README.md"
+                readme.write_text(readme.read_text(encoding="utf-8") + "\nSaved while rendering.\n",
+                                  encoding="utf-8")
+                return result
+
+            stderr = io.StringIO()
+            with mock.patch.object(gen_docs_lists, "render_documents", render_then_save):
+                with contextlib.redirect_stderr(stderr):
+                    rc = gen_docs_lists.main(["--root", str(root)])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("changed while rendering", stderr.getvalue())
+            readme = (root / "docs/README.md").read_text(encoding="utf-8")
+            self.assertIn("Saved while rendering.", readme)
+            self.assertIn("| Run Old with a bot party |", readme)
+            self.assertNotIn("New Instance", readme)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Old | 1 |", reference)
+            self.assertNotIn("Test Boss (100)", reference)
+
+    def test_reference_entry_requires_a_map_matching_sql(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            path = root / "forever/data/plans/reference/ref_plan.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            del data["map"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            missing = run_tool(root)
+            self.assertNotEqual(missing.returncode, 0, missing.stdout)
+            self.assertIn("missing map", missing.stdout)
+            self.assertIn("ref_plan.json", missing.stdout)
+            data["map"] = 1001
+            path.write_text(json.dumps(data), encoding="utf-8")
+            wrong = run_tool(root)
+            self.assertNotEqual(wrong.returncode, 0, wrong.stdout)
+            self.assertIn("map 1001", wrong.stdout)
+            self.assertIn("1000", wrong.stdout)
+
+    def test_reference_group_must_be_dungeon_or_raid(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            path = root / "forever/data/plans/reference/ref_plan.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["group"] = "dungeons"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            result = run_tool(root)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("unknown group", result.stdout)
+            self.assertIn("ref_plan.json", result.stdout)
+
+    def test_boss_override_must_match_plan_boss_steps(self):
+        for override, ok in (
+            ('"Test Boss (100)"', False),
+            ('"Final Boss (101), Test Boss (100)"', False),
+            ('"Test Boss (100), Final Boss (101); both in order"', True),
+        ):
+            with self.subTest(override=override), tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+                root = Path(name)
+                self.make_fixture(root)
+                guide = root / "docs/play/dungeons/new.md"
+                text = guide.read_text(encoding="utf-8").replace(
+                    'guide_blurb: "one pull, proven at level 20"\n',
+                    'guide_blurb: "one pull, proven at level 20"\nreference_bosses: %s\n' % override,
+                )
+                guide.write_text(text, encoding="utf-8")
+                result = run_tool(root)
+                if ok:
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+                    self.assertIn(override.strip('"'), reference)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("bosses override", result.stdout)
+
+    def test_manifest_summary_is_yaml_safe(self):
+        for summary in ("The route for pull #7", "`code` summary", "yes", "true"):
+            with self.subTest(summary=summary), tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+                root = Path(name)
+                self.make_fixture(root, guide_summary=summary)
+                result = run_tool(root)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                manifest = yaml.safe_load((root / "docs/manifest.yaml").read_text(encoding="utf-8"))
+                entries = [node for node in manifest["nodes"] if node.get("id") == "play-dungeons-new"]
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(entries[0]["summary"], summary)
 
 
 if __name__ == "__main__":

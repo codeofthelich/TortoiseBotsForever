@@ -2,5 +2,6 @@
   "plan": "dire_maul_north",
   "name": "Dire Maul (North)",
   "group": "dungeon",
-  "order": 9
+  "order": 9,
+  "map": 429
 }

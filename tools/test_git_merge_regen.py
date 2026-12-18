@@ -10,7 +10,9 @@ driver, and merges branches that both change the files under test. Asserts that:
 - the pending list lives in the worktree that merged;
 - forever/data/run-knobs-139.tsv, which carries authored rows, still merges three-way and keeps edits
   from both sides;
-- an explicit regen run validates even with an empty list, and keeps the list when regeneration fails.
+- an explicit regen run validates even with an empty list, and keeps the list when regeneration fails;
+- authored front-matter conflicts in the mixed docs are reported, not union-merged;
+- a background save during staging is rejected before staging, and unrelated core worktrees survive.
 
     python3 tools/test_git_merge_regen.py
 """
@@ -34,7 +36,8 @@ FILES = {
     "docs/server/config-keys.md": "base keys\n",
     "forever/conf/aiplayerbot.conf.dist": "base conf\n",
     "conf-input.txt": "base conf\n",
-    "docs/README.md": "# Docs\n\nAuthored before.\n\n"
+    "docs/README.md": "---\nid: docs-index\nsummary: base readme\ntags: [index]\n---\n\n"
+                     "# Docs\n\nAuthored before.\n\n"
                      "| I want to... | Where to go |\n| :--- | :--- |\n"
                      "| Other row | [Other](play/other.md) |\n"
                      "| Run Base with a bot party | [Base guide](play/dungeons/base.md) |\n"
@@ -49,12 +52,14 @@ FILES = {
                           "  - id: play-dungeons-base\n"
                           "  # END generated: dungeon-guides\n"
                           "  - id: authored-after\n    summary: after\n",
-    "docs/play/dungeons-and-raids.md": "# Raids\n\nAuthored before.\n\n"
+    "docs/play/dungeons-and-raids.md": "---\nid: play-dungeons-and-raids\nsummary: base raids\n---\n\n"
+                                       "# Raids\n\nAuthored before.\n\n"
                                        "<!-- BEGIN generated: dungeon-guides -->\n"
                                        "- [Base](dungeons/base.md): base.\n"
                                        "<!-- END generated: dungeon-guides -->\n\n"
                                        "Authored after.\n",
-    "docs/play/dungeon-reference.md": "# Reference\n\n"
+    "docs/play/dungeon-reference.md": "---\nid: play-dungeon-reference\nsummary: base reference\n---\n\n"
+                                      "# Reference\n\n"
                                       "<!-- BEGIN generated: shipped-plans -->\n"
                                       "| Dungeon | Map | Plan | Bosses in plan order | Run status |\n"
                                       "| :--- | :---: | :--- | :--- | :--- |\n"
@@ -267,8 +272,10 @@ class MergeDriverTest(unittest.TestCase):
         self.assertNotEqual(merge.returncode, 0, merge.stdout)
 
     def make_core(self):
-        core = Path(tempfile.mkdtemp(prefix="tbf-merge-regen-core-"))
-        self.addCleanup(shutil.rmtree, str(core), ignore_errors=True)
+        base = Path(tempfile.mkdtemp(prefix="tbf-merge-regen-core-"))
+        self.addCleanup(shutil.rmtree, str(base), ignore_errors=True)
+        core = base / "core with spaces"
+        core.mkdir()
         self.git("init", "-q", "-b", "main", cwd=core)
         self.git("config", "user.name", "TBF Test", cwd=core)
         self.git("config", "user.email", "tbf-test@example.invalid", cwd=core)
@@ -765,6 +772,87 @@ class MergeDriverTest(unittest.TestCase):
         self.assertNotIn("M  docs/README.md", status)
         self.assertIn(" M docs/README.md", status)
         self.assertIn("UU " + GENERATED, status)
+
+    def test_docs_front_matter_conflicts_are_not_union_merged(self):
+        paths = ("docs/README.md", "docs/play/dungeons-and-raids.md", "docs/play/dungeon-reference.md")
+        self.git("checkout", "-q", "-b", "theirs")
+        for path in paths:
+            text = (self.root / path).read_text(encoding="utf-8")
+            (self.root / path).write_text(text.replace("summary: base", "summary: theirs"),
+                                          encoding="utf-8")
+        self.git("commit", "-q", "-am", "theirs front matter")
+        self.git("checkout", "-q", "main")
+        for path in paths:
+            text = (self.root / path).read_text(encoding="utf-8")
+            (self.root / path).write_text(text.replace("summary: base", "summary: ours"),
+                                          encoding="utf-8")
+        self.git("commit", "-q", "-am", "ours front matter")
+
+        self.run_script("setup-git-merge.sh")
+        merge = self.merge("theirs")
+        self.assertNotEqual(merge.returncode, 0, merge.stdout)
+        status = self.git("status", "--short")
+        for path in paths:
+            self.assertIn("UU " + path, status)
+            content = (self.root / path).read_text(encoding="utf-8")
+            self.assertIn("<<<<<<<", content)
+
+    def test_authored_edit_after_validation_is_not_staged(self):
+        self.conflict_generated()
+        real_mktemp = shutil.which("mktemp")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        counter = self.root / ".mktemp-count"
+        wrapper = bin_dir / "mktemp"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "n=$(cat '%s' 2>/dev/null || echo 0)\n"
+            "n=$((n + 1))\n"
+            "printf '%%s\\n' \"$n\" > '%s'\n"
+            "if [ \"$n\" = 3 ]; then\n"
+            "  printf '\\nSaved while staging.\\n' >> '%s'\n"
+            "fi\n"
+            "exec '%s' \"$@\"\n" % (counter, counter, self.root / "docs/README.md", real_mktemp),
+            encoding="utf-8")
+        wrapper.chmod(0o755)
+        regen = self.run_script(
+            "regen-after-merge.sh", check=False,
+            env={"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]})
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("docs/README.md", regen.stdout)
+        self.assertIn("changed after validation", regen.stdout)
+        readme = (self.root / "docs/README.md").read_text(encoding="utf-8")
+        self.assertIn("Saved while staging.", readme)
+        self.assertIn("Authored before.", readme)
+        status = self.git("status", "--short")
+        self.assertNotIn("M  docs/README.md", status)
+        self.assertIn(" M docs/README.md", status)
+        self.assertIn("UU " + GENERATED, status)
+
+    def test_regen_cleanup_does_not_prune_unrelated_core_worktrees(self):
+        core, pin = self.make_core()
+        (core / "Core2.txt").write_text("next\n", encoding="utf-8")
+        self.git("add", "Core2.txt", cwd=core)
+        self.git("commit", "-q", "-m", "next", cwd=core)
+        (self.root / "forever/PINNED_CORE").write_text(pin + "\n", encoding="utf-8")
+        self.git("add", "forever/PINNED_CORE")
+        self.git("commit", "-q", "-m", "pin core")
+
+        base = Path(tempfile.mkdtemp(prefix="tbf-merge-regen-other-"))
+        self.addCleanup(shutil.rmtree, str(base), ignore_errors=True)
+        other = base / "other"
+        self.git("worktree", "add", "-q", "--detach", str(other), pin, cwd=core)
+        admin = core / ".git" / "worktrees"
+        before = sorted(path.name for path in admin.iterdir())
+        self.assertTrue(before)
+        shutil.rmtree(str(other))
+
+        regen = self.run_script("regen-after-merge.sh", check=False,
+                                env={"FOREVER_CORE": str(core)})
+        self.assertEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("+ python3 forever/tools/forever_instances.py --core ", regen.stdout)
+        after = sorted(path.name for path in admin.iterdir())
+        self.assertEqual(after, before)
 
     def test_manifest_authored_conflict_is_not_union_merged(self):
         (self.root / "docs/manifest.yaml").write_text(

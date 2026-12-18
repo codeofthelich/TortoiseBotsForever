@@ -19,7 +19,7 @@ proof: full run
 proof_date: 2026-12-10
 players_blurb: "The proven route, its fourteen legs, the bosses' rows and the level-44 proof's limits."
 guide_blurb: "the fourteen legs, the 63 pulls and the bosses' tactic rows, proven at level 44"
-reference_bosses: "Baelog (6906), Revelosh (6910), Ironaya (7228), Obsidian Sentinel (7023), Ancient Stone Keeper (7206), Galgann Firehammer (7291), Grimlok (4854), Archaedas (2748, event hold)"
+reference_bosses: "Baelog (6906), Eric (6907), Olaf (6908), Revelosh (6910), Ironaya (7228), Obsidian Sentinel (7023), Ancient Stone Keeper (7206), Galgann Firehammer (7291), Grimlok (4854), Archaedas (2748, event hold)"
 ---
 
 # Uldaman Guide

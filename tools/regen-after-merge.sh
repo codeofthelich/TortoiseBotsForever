@@ -80,8 +80,10 @@ restore_mixed() {
 on_exit() {
     rc=$?
     if [ -n "$temp_core" ] && [ -n "$temp_core_repo" ]; then
-        git -C "$temp_core_repo" worktree remove --force "$temp_core" >/dev/null 2>&1 || rm -rf "$temp_core"
-        git -C "$temp_core_repo" worktree prune >/dev/null 2>&1 || true
+        if ! git -C "$temp_core_repo" worktree remove --force "$temp_core" >/dev/null 2>&1; then
+            rm -rf "$temp_core"
+            echo "tbf-regen: could not remove temporary core worktree $temp_core from $temp_core_repo" >&2
+        fi
     fi
     if [ "$rc" -ne 0 ]; then
         # A failed generator run may have rewritten outputs: restore the exact copies the guards
@@ -315,7 +317,7 @@ fi
 pin_short=$(printf '%.9s' "$pin")
 core=""
 if [ -n "$pin" ]; then
-    for cand in ${FOREVER_CORE:-} "$HOME/ForeverCore" "$HOME/ForeverCore-$pin_short"; do
+    for cand in "${FOREVER_CORE:-}" "$HOME/ForeverCore" "$HOME/ForeverCore-$pin_short"; do
         [ -n "$cand" ] || continue
         if [ -d "$cand" ] && [ "$(git -C "$cand" rev-parse HEAD 2>/dev/null || true)" = "$pin" ]; then
             core=$cand
@@ -323,7 +325,7 @@ if [ -n "$pin" ]; then
         fi
     done
     if [ -z "$core" ]; then
-        for repo in ${FOREVER_CORE:-} "$HOME/ForeverCore" "$HOME/ForeverCore-$pin_short"; do
+        for repo in "${FOREVER_CORE:-}" "$HOME/ForeverCore" "$HOME/ForeverCore-$pin_short"; do
             [ -d "$repo" ] || continue
             if git -C "$repo" rev-parse --verify -q "${pin}^{commit}" >/dev/null 2>&1; then
                 tmp=$(mktemp -d "${TMPDIR:-/tmp}/tbf-regen-core-XXXXXX") || tmp=""
@@ -416,7 +418,20 @@ if [ "$had_pending" = 1 ]; then
     # lands between the checks and git add must not be resolved into the merge unnoticed.
     validated=$(mktemp)
     for path in $generated forever/data/run-knobs-139.tsv; do
-        printf '%s %s\n' "$path" "$(git hash-object -- "$path")" >> "$validated"
+        if is_mixed "$path"; then
+            # Mixed docs were validated as the generator wrote them; do not accept a late save as
+            # the new expectation before staging.
+            want=$(hash_of "$path" "$produced_hashes")
+            now=$(git hash-object -- "$path" 2>/dev/null || true)
+            if [ -z "$want" ] || [ "$now" != "$want" ]; then
+                rm -f "$validated"
+                echo "tbf-regen: $path changed after validation; review it before committing" >&2
+                exit 1
+            fi
+            printf '%s %s\n' "$path" "$want" >> "$validated"
+        else
+            printf '%s %s\n' "$path" "$(git hash-object -- "$path")" >> "$validated"
+        fi
     done
     git add -- $generated forever/data/run-knobs-139.tsv
     for path in $generated forever/data/run-knobs-139.tsv; do

@@ -2,5 +2,6 @@
   "plan": "deadmines",
   "name": "The Deadmines",
   "group": "dungeon",
-  "order": 3
+  "order": 3,
+  "map": 36
 }
