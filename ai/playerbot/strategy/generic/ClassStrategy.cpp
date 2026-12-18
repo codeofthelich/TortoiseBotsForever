@@ -4,6 +4,7 @@
 #include "playerbot/WandPolicy.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "playerbot/strategy/triggers/GenericTriggers.h"
+#include "playerbot/ServerFacade.h"
 #include "host/TbSpellHelpers.h"
 #include "SpellMgr.h"
 
@@ -11,6 +12,23 @@ using namespace ai;
 
 namespace
 {
+bool WandCanShootTarget(PlayerbotAI* ai, Player* bot, Unit* target)
+{
+    if (!ai || !bot || !target || target == bot || !target->IsAlive() || target->GetMapId() != bot->GetMapId())
+        return false;
+    if (!HasWandEquipped(bot))
+        return false;
+    SpellInfo const* const info = sSpellMgr->GetSpellInfo(WAND_SHOOT_SPELL_ID, DIFFICULTY_NONE);
+    if (!info)
+        return false;
+    float range = ai->GetRange("spell");
+    float spellRange = 0.0f;
+    if (ai->GetSpellRange("shoot", &spellRange))
+        range = spellRange;
+    bool const inReach = SpellInCastReach(ai, bot, target, "shoot", range, info);
+    return WandCanShoot(true, true, sServerFacade.IsWithinLOSInMap(bot, target), inReach);
+}
+
 bool ManaDamageSpell(Player* bot, SpellInfo const* info)
 {
     if (!bot || !info || TbSpellHelpers::PowerType(info) != POWER_MANA ||
@@ -58,12 +76,12 @@ float WandManaMultiplier::GetValue(Action* action)
         if (target && target != current)
             return 1.0f;
     }
-    // A wand that cannot start Shoot (no usable target, line of sight, range
-    // or a core cast gate) must not veto the nuke: otherwise the caster stands
-    // idle with every damage option multiplied to zero.
-    Action* const shoot = ai->GetAiObjectContext()->GetAction("shoot");
-    bool const shootPossible = shoot && shoot->IsPossible();
-    return WandSuppressesNuke(lowMana, finish, true, shootPossible) ? 0.0f : 1.0f;
+    // A wand that really cannot shoot (no usable wand, live target, line of
+    // sight or reach) must not veto the nuke. Do not ask the shoot action's
+    // cast probe here: it answers NOT_READY during the bot's own GCD and
+    // would hand the turn to a mana nuke at low mana for a GCD after every cast.
+    bool const wandCanShoot = WandCanShootTarget(ai, bot, current);
+    return WandSuppressesNuke(lowMana, finish, true, wandCanShoot) ? 0.0f : 1.0f;
 }
 
 

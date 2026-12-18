@@ -268,15 +268,28 @@ int main()
     CHECK(!FinishWithWand(true, 50, 40, 0));
     CHECK(FinishWithWand(true, 40, 40, 1));
     CHECK(!FinishWithWand(true, 41, 40, 1));
+    // Wand availability for the damage rule is stable state (usable wand,
+    // live target, LOS, reach); the transient GCD/cast probe is not an input.
+    CHECK(WandCanShoot(true, true, true, true));
+    CHECK(!WandCanShoot(false, true, true, true));
+    CHECK(!WandCanShoot(true, false, true, true));
+    CHECK(!WandCanShoot(true, true, false, true));
+    CHECK(!WandCanShoot(true, true, true, false));
+    // Wand auto-repeat is started only while it is not already running, so a
+    // cast that interrupted it makes the next tick re-issue Shoot.
+    CHECK(WandShouldStartShoot(true, true, false));
+    CHECK(!WandShouldStartShoot(true, true, true));
+    CHECK(!WandShouldStartShoot(false, true, false));
+    CHECK(!WandShouldStartShoot(true, false, false));
     // Only mana-costing damage spells yield to the wand: heals, shields,
     // buffs and crowd control stay at their priority, and either wand rule
-    // is enough - but only while Shoot can actually start.
+    // is enough - but only while the wand can actually shoot.
     CHECK(WandSuppressesNuke(true, false, true, true));
     CHECK(WandSuppressesNuke(false, true, true, true));
     CHECK(WandSuppressesNuke(true, true, true, true));
     CHECK(!WandSuppressesNuke(true, true, false, true));
     CHECK(!WandSuppressesNuke(false, false, true, true));
-    // Shoot impossible (no wand/target/LOS, core refusal): fall back to the nuke.
+    // Wand cannot shoot (no usable wand, live target, LOS or reach): fall back to the nuke.
     CHECK(!WandSuppressesNuke(true, false, true, false));
     CHECK(!WandSuppressesNuke(false, true, true, false));
     CHECK(!WandSuppressesNuke(true, true, true, false));

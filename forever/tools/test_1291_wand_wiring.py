@@ -33,6 +33,8 @@ PRIEST_TRIGGERS = (STRATEGY / "priest/PriestTriggers.cpp").read_text()
 CONFIG_CPP = (ROOT / "ai/playerbot/PlayerbotAIConfig.cpp").read_text()
 CONFIG_H = (ROOT / "ai/playerbot/PlayerbotAIConfig.h").read_text()
 WAND_POLICY = (ROOT / "ai/playerbot/WandPolicy.h").read_text()
+SLICE_GENERATOR = (ROOT / "forever/tools/slice_gen_context.py").read_text()
+SLICE_CONTEXT = (ROOT / "forever/src/slice/SliceAiObjectContext.cpp").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -77,12 +79,20 @@ class WandWiringTest(unittest.TestCase):
         self.assertIn("bool FinishWithWandTrigger::IsActive()", TRIGGERS_CPP)
         self.assertIn('creators["wand low mana"] = [](PlayerbotAI* ai) { return new WandLowManaTrigger(ai); };', TRIGGER_CONTEXT)
         self.assertIn('creators["finish with wand"] = [](PlayerbotAI* ai) { return new FinishWithWandTrigger(ai); };', TRIGGER_CONTEXT)
+        # The live server runs the slice build, whose generated registry
+        # replaces TriggerContext.h: both keys must be in the generator and
+        # the generated SliceAiObjectContext.cpp or neither shoot row fires.
+        for key, cls in (("wand low mana", "WandLowManaTrigger"), ("finish with wand", "FinishWithWandTrigger")):
+            self.assertIn(key, SLICE_GENERATOR)
+            self.assertIn('creators["%s"] = [](PlayerbotAI* ai) { return new %s(ai); };' % (key, cls), SLICE_CONTEXT)
         low = body(TRIGGERS_CPP, "bool WandLowManaTrigger::IsActive()")
         self.assertIn("HasWandEquipped(bot)", low)
         self.assertIn("WandLowMana(", low)
+        self.assertIn("WandShouldStartShoot(wandMode, true, IsWandAutoRepeatRunning(bot))", low)
         finish = body(TRIGGERS_CPP, "bool FinishWithWandTrigger::IsActive()")
         self.assertIn("bot->GetGroup()", finish)
         self.assertIn("WandAverageDamage(bot)", finish)
+        self.assertIn("WandShouldStartShoot(wandMode, true, IsWandAutoRepeatRunning(bot))", finish)
 
     def test_multiplier_vetoes_only_mana_damage(self):
         self.assertIn("void ClassStrategy::InitCombatMultipliers(std::list<Multiplier*>& multipliers)", CLASS_STRATEGY)
@@ -91,12 +101,24 @@ class WandWiringTest(unittest.TestCase):
         fn = body(CLASS_STRATEGY, "float WandManaMultiplier::GetValue(Action* action)")
         for needle in ("IsWandCasterClass", "HasWandEquipped", "WandLowMana(", "FinishWithWand(",
                        "ManaDamageSpell(", "CastHealingSpellAction", "CastShootAction",
-                       'GetAction("shoot")', "IsPossible()", "WandSuppressesNuke("):
+                       "WandCanShootTarget(", "WandSuppressesNuke("):
             self.assertIn(needle, fn)
-        self.assertIn("WandSuppressesNuke(lowMana, finish, true, shootPossible)", fn)
+        helper = body(CLASS_STRATEGY, "bool WandCanShootTarget(PlayerbotAI* ai, Player* bot, Unit* target)")
+        for needle in ("HasWandEquipped(bot)", "IsWithinLOSInMap", "SpellInCastReach", "WandCanShoot("):
+            self.assertIn(needle, helper)
+        self.assertNotIn('GetAction("shoot")', fn)
+        self.assertNotIn("IsPossible()", fn)
+        self.assertIn("WandSuppressesNuke(lowMana, finish, true, wandCanShoot)", fn)
         self.assertIn("SPELL_EFFECT_SCHOOL_DAMAGE", CLASS_STRATEGY)
         self.assertIn("SPELL_AURA_PERIODIC_DAMAGE", CLASS_STRATEGY)
         self.assertIn("ClassStrategy::InitCombatMultipliers(multipliers);", PRIEST_STRATEGY)
+
+    def test_wand_requires_a_usable_wand(self):
+        equip = body(TRIGGERS_CPP, "bool ai::HasWandEquipped(Player* bot)")
+        self.assertIn("!ranged->IsBroken()", equip)
+        run = body(TRIGGERS_CPP, "bool ai::IsWandAutoRepeatRunning(Player* bot)")
+        self.assertIn("CURRENT_AUTOREPEAT_SPELL", run)
+        self.assertIn("WAND_SHOOT_SPELL_ID", run)
 
     def test_healer_reserve_gate(self):
         gate = body(TRIGGERS_CPP, "bool ai::HealerWandAllowed(PlayerbotAI* ai, Unit* target)")

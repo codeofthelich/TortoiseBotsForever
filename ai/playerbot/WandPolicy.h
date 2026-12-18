@@ -274,6 +274,29 @@ namespace ai
         return wait + reactDelayMs;
     }
 
+    // A wand can take the damage turn only when it can actually shoot: a
+    // usable (equipped, not broken) wand, a live target in line of sight and
+    // in the wand's reach. Deliberately excludes the transient cast/GCD probe
+    // (PlayerbotAI::CanCastSpell -> Spell::CheckCast answers NOT_READY during
+    // the bot's own global cooldown, Spells/Spell.cpp:6142-6143): reading
+    // that probe switched wand mode off for a GCD after every cast and let a
+    // mana nuke through at low mana.
+    inline bool WandCanShoot(bool wandUsable, bool targetUsable, bool inLineOfSight, bool inReach)
+    {
+        return wandUsable && targetUsable && inLineOfSight && inReach;
+    }
+
+    // A wand shot is started (or restarted after a cast/movement interrupted
+    // the auto-repeat) only while no wand auto-repeat is running: the core
+    // repeats every shot on the ranged swing timer once started
+    // (Unit::_UpdateAutoRepeatSpell, Entities/Unit/Unit.cpp:3320-3411), and a
+    // cast breaks the repeat itself (Unit::SetCurrentCastSpell,
+    // Entities/Unit/Unit.cpp:3461-3464), so the next tick starts it again.
+    inline bool WandShouldStartShoot(bool wandMode, bool wandUsable, bool autoRepeatRunning)
+    {
+        return wandMode && wandUsable && !autoRepeatRunning;
+    }
+
     // Wand-mana threshold: below it a wand caster wands as its main damage
     // and keeps its mana for emergencies. DPS casters use AiPlayerbot.LowMana
     // (the existing caster "stop spending" line); healers use their own
@@ -301,11 +324,12 @@ namespace ai
     }
 
     // A mana-costing damage spell yields to the wand while either wand rule
-    // owns the fight and the wand can actually start a shot; heals, shields,
-    // buffs and crowd control do not.
-    inline bool WandSuppressesNuke(bool lowMana, bool finishWithWand, bool manaCostingDamageSpell, bool shootPossible)
+    // owns the fight and the wand can actually shoot (the stable availability
+    // test above, never the GCD-sensitive cast probe); heals, shields, buffs
+    // and crowd control do not.
+    inline bool WandSuppressesNuke(bool lowMana, bool finishWithWand, bool manaCostingDamageSpell, bool wandCanShoot)
     {
-        return manaCostingDamageSpell && shootPossible && (lowMana || finishWithWand);
+        return manaCostingDamageSpell && wandCanShoot && (lowMana || finishWithWand);
     }
 
     // AiPlayerbot.AirborneWandYieldsToNukes: a boss's "airborne -> shoot" row (Onyxia P2) sits at ACTION_HIGH; a

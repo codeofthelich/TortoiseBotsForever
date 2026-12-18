@@ -87,8 +87,9 @@ bool WandLowManaTrigger::IsActive()
     if (!HasWandEquipped(bot) || !HasManaPool(bot))
         return false;
     bool const healer = ai->ContainsStrategy(STRATEGY_TYPE_HEAL);
-    return WandLowMana(true, AI_VALUE2(uint8, "mana", "self target"), healer,
+    bool const wandMode = WandLowMana(true, AI_VALUE2(uint8, "mana", "self target"), healer,
         sPlayerbotAIConfig.lowMana, sPlayerbotAIConfig.healerWandManaPct);
+    return WandShouldStartShoot(wandMode, true, IsWandAutoRepeatRunning(bot));
 }
 
 bool FinishWithWandTrigger::IsActive()
@@ -98,7 +99,8 @@ bool FinishWithWandTrigger::IsActive()
     Unit* target = AI_VALUE(Unit*, "current target");
     if (!target || target == bot || !target->IsAlive())
         return false;
-    return FinishWithWand(true, target->GetHealth(), WandAverageDamage(bot));
+    bool const wandMode = FinishWithWand(true, target->GetHealth(), WandAverageDamage(bot));
+    return WandShouldStartShoot(wandMode, true, IsWandAutoRepeatRunning(bot));
 }
 
 bool MediumManaTrigger::IsActive()
@@ -202,7 +204,14 @@ bool ai::HasWandEquipped(Player* bot)
     if (!bot)
         return false;
     Item const* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
-    return ranged && ranged->GetTemplate() && ranged->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_WEAPON_WAND;
+    return ranged && ranged->GetTemplate() && ranged->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_WEAPON_WAND &&
+        !ranged->IsBroken();
+}
+
+bool ai::IsWandAutoRepeatRunning(Player* bot)
+{
+    Spell* autoRepeat = bot ? bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) : nullptr;
+    return autoRepeat && autoRepeat->m_spellInfo && autoRepeat->m_spellInfo->Id == WAND_SHOOT_SPELL_ID;
 }
 
 uint32 ai::WandAverageDamage(Player* bot)
