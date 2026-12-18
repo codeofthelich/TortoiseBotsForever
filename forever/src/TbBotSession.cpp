@@ -1,5 +1,6 @@
 #include "TbBotSession.h"
 #include "host/TbHostAltGuild.h"
+#include "host/TbHostLfgRoles.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbQuestShareOfferPure.h"
 #include "BattlenetAccountMgr.h"
@@ -138,6 +139,8 @@ void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
             CaptureReadyCheckStart(*packet);
         else if (opcode == SMSG_PARTY_UPDATE)
             CapturePartyUpdate(*packet);
+        else if (opcode == SMSG_ROLE_POLL_INFORM)
+            CaptureRolePoll(*packet);
         else if (_feedbackSink.load(std::memory_order_relaxed) &&
                  (opcode == SMSG_BUY_FAILED || opcode == SMSG_INVENTORY_CHANGE_FAILURE))
             CaptureFailure(*packet);
@@ -228,6 +231,46 @@ void BotSession::CaptureSummonRequest(WorldPacket const& packet)
     std::lock_guard<std::mutex> lock(_summonLock);
     _summoner = summoner;
     _hasSummonRequest = true;
+}
+
+// SMSG_ROLE_POLL_INFORM (WorldPackets::Party::RolePollInform::Write, PartyPackets.cpp:472-478): int8 PartyIndex,
+// ObjectGuid From. The bot has no client; its answer runs on the world tick through the core's set-role handler.
+void BotSession::CaptureRolePoll(WorldPacket const& packet)
+{
+    int8_t partyIndex = 0;
+    ObjectGuid from;
+    try
+    {
+        WorldPacket in(packet);
+        in.rpos(0);
+        in >> partyIndex >> from;
+    }
+    catch (ByteBufferException const&)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(_rolePollLock);
+    _rolePollPartyIndex = partyIndex;
+    _rolePollFrom = from;
+    _rolePollPending = true;
+    _hasRolePoll.store(true, std::memory_order_relaxed);
+}
+
+bool BotSession::HasRolePoll() const
+{
+    return _hasRolePoll.load(std::memory_order_relaxed);
+}
+
+bool BotSession::TakeRolePoll(int8_t& partyIndex, ObjectGuid& from)
+{
+    std::lock_guard<std::mutex> lock(_rolePollLock);
+    if (!_rolePollPending)
+        return false;
+    partyIndex = _rolePollPartyIndex;
+    from = _rolePollFrom;
+    _rolePollPending = false;
+    _hasRolePoll.store(false, std::memory_order_relaxed);
+    return true;
 }
 
 bool BotSession::TakeSummonRequest(ObjectGuid& summoner)
@@ -770,6 +813,11 @@ bool BotSession::Tick(uint32 diff)
     // The core logged the player out by itself (for example the owner logged in to this character).
     if (_sawPlayer && !GetPlayer() && !PlayerLoading())
         return false;
+
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (Player* player = GetPlayer(); player && player->IsInWorld() && !player->IsBeingTeleported() && HasRolePoll())
+        TortoiseBots::lfgroles::AnswerRolePoll(player);
+#endif
 
     return true;
 }

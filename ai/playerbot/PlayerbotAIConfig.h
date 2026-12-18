@@ -501,6 +501,10 @@ public:
     // once per level. Never hired, claimed or player-led bots. Default false
     // (opt-in).
     bool poolMoneyTopUp = false;
+    // A fresh pool bot's starting purse: "level:gold" points interpolated in
+    // level, rolled +/- this percent around the expected value.
+    std::string poolStartingPurseCurve;
+    uint32 poolStartingPurseSpreadPercent = 50;
     // Safety factor on the mount break-even distance: bots mount for travel
     // only when the remaining trip exceeds
     // 7 y/s * castTime / (mountSpeed/100) * this. 0 disables the threshold

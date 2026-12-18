@@ -489,7 +489,7 @@ relates_to:
 | `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel` | `5` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketMaxSpendPercent` | `25` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketVariance` | `10` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
-| `AiPlayerbot.AhBot.AccountName` | `TBAHBOT` | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp` |
+| `AiPlayerbot.AhBot.AccountName` | `TBAHBOT` | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp`, `forever/src/host/pool/TbPoolPurse.cpp` |
 | `AiPlayerbot.AhBot.SellersPerFaction` | `4` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp` |
 | `AiPlayerbot.AhBot.SellerRepairIntervalSeconds` | `300` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp` |
 | `AiPlayerbot.LogInGroupOnly` | `1` | bool | yes | `ai/playerbot/strategy/Engine.cpp` |
@@ -777,6 +777,8 @@ relates_to:
 | `AiPlayerbot.TargetPosRecalcDistance` | `0.1` | float | yes | `ai/playerbot/ServerFacade.cpp`, `ai/playerbot/TravelNode.cpp`, `ai/playerbot/WorldPosition.cpp` +3 more |
 | `AiPlayerbot.FarTeleportAcksPerPass` | `0` | int | yes | the config accessor (`PlayerbotAIConfig.cpp:1716`) |
 | `AiPlayerbot.DungeonRunFightTetherYd` | `30.0` | float | yes | `ai/playerbot/strategy/actions/ReachTargetActions.cpp`, `forever/src/host/run/TbRun.cpp` |
+| `AiPlayerbot.PoolStartingPurseCurve` | `1:0,10:2,20:8,30:25,40:60,50:120,60:220` | string | yes | `forever/src/host/pool/TbPoolPurse.cpp`, `forever/src/host/pool/TbPoolSpawn.cpp` |
+| `AiPlayerbot.PoolStartingPurseSpreadPercent` | `50` | int | yes | `forever/src/host/pool/TbPoolPurse.cpp`, `forever/src/host/pool/TbPoolSpawn.cpp` |
 
 ## Wired keys with a server-data limit
 

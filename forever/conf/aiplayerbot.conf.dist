@@ -2031,6 +2031,12 @@ AiPlayerbot.FarTeleportAcksPerPass = 0
 # AiPlayerbot.DungeonRunFightTetherYd  (float, PlayerbotAIConfig.cpp:1719)
 AiPlayerbot.DungeonRunFightTetherYd = 30.0
 
+# AiPlayerbot.PoolStartingPurseCurve  (string, PlayerbotAIConfig.cpp:1716)
+AiPlayerbot.PoolStartingPurseCurve = 1:0,10:2,20:8,30:25,40:60,50:120,60:220
+
+# AiPlayerbot.PoolStartingPurseSpreadPercent  (int, PlayerbotAIConfig.cpp:1717)
+AiPlayerbot.PoolStartingPurseSpreadPercent = 50
+
 # World buffs a bot gives itself out of combat when it lacks the aura.
 # AiPlayerbot.WorldBuff[.Faction[.Class[.Spec[.MinLevel[.MaxLevel[.EventId]]]]]] = spellId[,spellId...]
 # An absent field and 0 both mean "do not gate on this". Faction 1 is Alliance-side and 2 Horde-side;
