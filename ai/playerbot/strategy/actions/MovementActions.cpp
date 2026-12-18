@@ -2033,31 +2033,6 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
     }
 
-    bool const desiredWalk = ai::WalkModePolicy::DispatchWalks(masterWalking, bot->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_WALKING));
-
-    // Already walking our own spline to this very destination (a loot/service/combat action re-issuing its
-    // MoveTo every turn): keep the flying spline instead of clearing and relaunching it each turn, which read
-    // as the bot stepping back and forth in place. A walk/run mode change since launch, or a destination the
-    // magma verdict no longer accepts as-is, always falls through to a fresh checked dispatch below. (A
-    // swim-exit takeover dispatches a different destination than the swim spline's, so it never matches here.)
-    if (!movePath.GetPath().empty() && bot->movespline && dispatchMove.splineId != 0 &&
-        dispatchMove.splineWalk == desiredWalk &&
-        bot->movespline->Initialized() && !bot->movespline->Finalized() &&
-        bot->movespline->GetId() == dispatchMove.splineId)
-    {
-        WorldPosition const& dest = movePath.GetPath().back().point;
-        G3D::Vector3 const& fin = bot->movespline->FinalDestination();
-        float const dx = fin.x - dest.getX(), dy = fin.y - dest.getY(), dz = fin.z - dest.getZ();
-        if (dest.GetMapId() == bot->GetMapId() && dx * dx + dy * dy + dz * dz < 1.0f)
-        {
-            float checkedX = dest.getX(), checkedY = dest.getY(), checkedZ = dest.getZ();
-            if (DispatchPointMagmaChecked(bot, dispatchMove, checkedX, checkedY, checkedZ, "dispatch point") &&
-                std::fabs(checkedX - dest.getX()) < 0.01f && std::fabs(checkedY - dest.getY()) < 0.01f &&
-                std::fabs(checkedZ - dest.getZ()) < 0.01f)
-                return true;
-        }
-    }
-
     mm.Clear();
 
     // A walk flag an action has just set (MoveToRpgTargetAction) must ride this
