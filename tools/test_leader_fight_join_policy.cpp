@@ -13,6 +13,8 @@
 using ai::GroupMemberAttackersInRange;
 using ai::GroupMemberAttackersRange;
 using ai::HealTargetPickRange;
+using ai::LeaderFightAnchorEligible;
+using ai::LeaderFightApproachWanted;
 using ai::LeaderFightJoinAllowed;
 
 int main()
@@ -55,6 +57,31 @@ int main()
     CHECK(HealTargetPickRange(60.0f, react, false, true, true, true) == 60.0f);   // other instance
     CHECK(HealTargetPickRange(60.0f, 50.0f, true, true, true, true) == 60.0f);    // never narrows the envelope
     std::cout << "  [PASS] heal target pick: tank in combat up to ReactDistance\n";
+
+    // In-combat approach: a targetless party bot walks toward a fighting
+    // master/leader/tank within ReactDistance, but never under stay/passive.
+    CHECK(LeaderFightAnchorEligible(true, false, true, true, false, true, true));
+    CHECK(!LeaderFightAnchorEligible(false, false, true, true, false, true, true));   // not leader/master/tank
+    CHECK(!LeaderFightAnchorEligible(true, true, true, true, false, true, true));     // self
+    CHECK(!LeaderFightAnchorEligible(true, false, false, true, false, true, true));   // dead
+    CHECK(!LeaderFightAnchorEligible(true, false, true, false, false, true, true));   // not in world
+    CHECK(!LeaderFightAnchorEligible(true, false, true, true, true, true, true));     // teleporting
+    CHECK(!LeaderFightAnchorEligible(true, false, true, true, false, false, true));   // not fighting
+    CHECK(!LeaderFightAnchorEligible(true, false, true, true, false, true, false));   // other map/instance
+    std::cout << "  [PASS] approach anchor eligibility\n";
+
+    CHECK(LeaderFightApproachWanted(true, true, false, true, true, true, 50.0f, react));
+    CHECK(LeaderFightApproachWanted(true, true, false, true, true, true, 150.0f, react));
+    CHECK(!LeaderFightApproachWanted(true, true, false, true, true, true, 5.0f, react));      // at stop distance
+    CHECK(!LeaderFightApproachWanted(true, true, false, true, true, true, 150.1f, react));    // beyond ReactDistance
+    CHECK(!LeaderFightApproachWanted(true, true, true, true, true, true, 50.0f, react));      // has target
+    CHECK(!LeaderFightApproachWanted(true, true, false, false, true, true, 50.0f, react));    // stay/passive
+    CHECK(!LeaderFightApproachWanted(false, true, false, true, true, true, 50.0f, react));    // non-combat state
+    CHECK(!LeaderFightApproachWanted(true, false, false, true, true, true, 50.0f, react));    // dead
+    CHECK(!LeaderFightApproachWanted(true, true, false, true, false, true, 50.0f, react));    // anchor not fighting
+    CHECK(!LeaderFightApproachWanted(true, true, false, true, true, false, 50.0f, react));    // other map/instance
+    CHECK(!LeaderFightApproachWanted(true, true, false, true, true, true, -1.0f, react));     // invalid distance
+    std::cout << "  [PASS] in-combat approach wanted only for a targetless bot joining a nearby fight\n";
 
     std::cout << "All leader fight join policy tests passed.\n";
     return 0;

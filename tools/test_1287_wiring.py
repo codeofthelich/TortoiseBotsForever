@@ -63,6 +63,49 @@ class DungeonFollowHoldWiring(unittest.TestCase):
         self.assertNotIn("ai->IsStateActive(BotState::BOT_STATE_COMBAT) || mover->IsInCombat()", travel)
 
 
+class AssistSiblingWiring(unittest.TestCase):
+    def test_auto_cc_does_not_share_the_assist_sibling_group(self):
+        full = read("ai/playerbot/strategy/StrategyContext.h")
+        assist = full[full.index("class AssistStrategyContext"):full.index("class QuestStrategyContext")]
+        self.assertNotIn('creators["auto cc"]', assist)
+        self.assertNotIn('creators["auto cc off"]', assist)
+        self.assertIn('creators["dps assist"]', assist)
+        self.assertIn('creators["tank assist"]', assist)
+        self.assertGreaterEqual(full.count('creators["auto cc"]'), 1)
+        self.assertGreaterEqual(full.count('creators["auto cc off"]'), 1)
+        slice_src = read("forever/src/slice/SliceAiObjectContext.cpp")
+        slice_assist = slice_src[slice_src.index("class SliceAssistStrategyContext"):
+                                 slice_src.index("class SliceQuestStrategyContext")]
+        self.assertNotIn('creators["auto cc"]', slice_assist)
+        self.assertNotIn('creators["auto cc off"]', slice_assist)
+        self.assertIn('creators["dps assist"]', slice_assist)
+        self.assertIn('creators["tank assist"]', slice_assist)
+        self.assertGreaterEqual(slice_src.count('creators["auto cc"]'), 1)
+        self.assertGreaterEqual(slice_src.count('creators["auto cc off"]'), 1)
+
+
+class InCombatApproachWiring(unittest.TestCase):
+    def test_reach_leader_action_and_trigger_are_wired(self):
+        follow = read("ai/playerbot/strategy/actions/FollowActions.cpp")
+        header = read("ai/playerbot/strategy/actions/FollowActions.h")
+        self.assertIn("ReachLeaderFightAction", header)
+        self.assertIn("ai::LeaderFightAnchorEligible(", follow)
+        self.assertIn("ai::LeaderFightApproachWanted(", follow)
+        self.assertIn("ai::LeaderFightJoinAllowed(", follow)
+        self.assertIn('MoveTo2(WorldPosition(bot->GetMapId(), x, y, z)', follow)
+        self.assertIn('"reach leader"', follow)
+        action_ctx = read("ai/playerbot/strategy/actions/ActionContext.h")
+        self.assertIn('creators["reach leader"] = [](PlayerbotAI* ai) { return new ReachLeaderFightAction(ai); };', action_ctx)
+        slice_ctx = read("forever/src/slice/SliceAiObjectContext.cpp")
+        self.assertIn('creators["reach leader"] = [](PlayerbotAI* ai) { return new ReachLeaderFightAction(ai); };', slice_ctx)
+        class_strategy = read("ai/playerbot/strategy/generic/ClassStrategy.cpp")
+        self.assertIn('new NextAction("select new target", ACTION_EMERGENCY)', class_strategy)
+        self.assertIn('new NextAction("reach leader", ACTION_EMERGENCY - 1.0f)', class_strategy)
+        combat_strategy = read("ai/playerbot/strategy/generic/CombatStrategy.cpp")
+        self.assertIn('new NextAction("select new target", 89.0f)', combat_strategy)
+        self.assertIn('new NextAction("reach leader", 88.0f)', combat_strategy)
+
+
 class StayOrderWiring(unittest.TestCase):
     def test_reach_still_blocks_stay(self):
         reach = read("ai/playerbot/strategy/actions/ReachTargetActions.h")

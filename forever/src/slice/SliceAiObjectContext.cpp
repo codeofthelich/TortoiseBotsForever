@@ -310,7 +310,7 @@ namespace ai
 {
 namespace slice
 {
-    // the registry of StrategyContext (98 of its keys)
+    // the registry of StrategyContext (100 of its keys)
     class SliceStrategyContext : public NamedObjectContext<Strategy>
     {
     public:
@@ -318,6 +318,7 @@ namespace slice
         {
             creators["close"] = [](PlayerbotAI* ai) { return new MeleeCombatStrategy(ai); };
             creators["no aoe"] = [](PlayerbotAI* ai) { return new NoAoeStrategy(ai); };
+            creators["auto cc"] = [](PlayerbotAI* ai) { return new AutoCcStrategy(ai); };
             creators["ranged"] = [](PlayerbotAI* ai) { return new RangedCombatStrategy(ai); };
             creators["food"] = [](PlayerbotAI* ai) { return new UseFoodStrategy(ai); };
             creators["loot"] = [](PlayerbotAI* ai) { return new LootNonCombatStrategy(ai); };
@@ -347,6 +348,7 @@ namespace slice
             creators["focus rti targets"] = [](PlayerbotAI* ai) { return new FocusRtiTargetsStrategy(ai); };
             creators["potions"] = [](PlayerbotAI* ai) { return new UsePotionsStrategy(ai); };
             creators["consumables"] = [](PlayerbotAI* ai) { return new ConsumableStrategy(ai); };
+            creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };
             creators["conserve mana"] = [](PlayerbotAI* ai) { return new ConserveManaStrategy(ai); };
             creators["mimic consumables"] = [](PlayerbotAI* ai) { return new MimicConsumableStrategy(ai); };
             creators["spread"] = [](PlayerbotAI* ai) { return new SpreadStrategy(ai); };
@@ -433,16 +435,14 @@ namespace slice
         }
     };
 
-    // the registry of AssistStrategyContext (5 of its keys)
+    // the registry of AssistStrategyContext (3 of its keys)
     class SliceAssistStrategyContext : public NamedObjectContext<Strategy>
     {
     public:
         SliceAssistStrategyContext() : NamedObjectContext<Strategy>(false, true)
         {
             creators["dps assist"] = [](PlayerbotAI* ai) { return new DpsAssistStrategy(ai); };
-            creators["auto cc"] = [](PlayerbotAI* ai) { return new AutoCcStrategy(ai); };
             creators["tank assist"] = [](PlayerbotAI* ai) { return new TankAssistStrategy(ai); };
-            creators["auto cc off"] = [](PlayerbotAI* ai) { return new AutoCcOffStrategy(ai); };
             creators["dps aoe"] = [](PlayerbotAI* ai) { return new DpsAoeStrategy(ai); };
         }
     };
@@ -458,7 +458,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (204 of its keys)
+    // the registry of ActionContext (205 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -470,6 +470,7 @@ namespace slice
             creators["stop follow"] = [](PlayerbotAI* ai) { return new StopFollowAction(ai); };
             creators["dps assist"] = [](PlayerbotAI* ai) { return new DpsAssistAction(ai); };
             creators["select new target"] = [](PlayerbotAI* ai) { return new SelectNewTargetAction(ai); };
+            creators["reach leader"] = [](PlayerbotAI* ai) { return new ReachLeaderFightAction(ai); };
             creators["set combat state"] = [](PlayerbotAI* ai) { return new SetCombatStateAction(ai); };
             creators["set non combat state"] = [](PlayerbotAI* ai) { return new SetNonCombatStateAction(ai); };
             creators["set dead state"] = [](PlayerbotAI* ai) { return new SetDeadStateAction(ai); };
@@ -1513,7 +1514,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 112, kActions = 330, kTriggers = 363, kValues = 298;
+    constexpr unsigned kStrategies = 112, kActions = 331, kTriggers = 363, kValues = 298;
 }
 }
 

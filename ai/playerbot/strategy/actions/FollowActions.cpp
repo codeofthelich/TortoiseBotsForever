@@ -14,8 +14,10 @@
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 #include "playerbot/policy/combat/LeaderFightJoinPolicy.h"
+#include "playerbot/GroupMembers.h"
 #include "playerbot/DungeonFollowStallPolicy.h"
 #include "playerbot/policy/travel/MountFollowPolicy.h"
+#include "ObjectAccessor.h"
 #include "Map.h"
 #include "Phasing/PhasingHandler.h"
 using namespace ai;
@@ -768,6 +770,93 @@ bool StopFollowAction::isUseful()
         return false;
 
     return true;
+}
+
+Unit* ReachLeaderFightAction::FindAnchor(bool hasTarget)
+{
+    bool const joinAllowed = ai::LeaderFightJoinAllowed(
+        ai->HasStrategy("stay", ai->GetState()), ai->HasStrategy("passive", ai->GetState()));
+    bool const inCombatState = ai->IsStateActive(BotState::BOT_STATE_COMBAT);
+    bool const alive = bot->IsAlive();
+    if (!inCombatState || !alive || hasTarget || !joinAllowed ||
+        bot->IsInFlight() || bot->GetTransport())
+        return nullptr;
+
+    auto usable = [&](Player* member, bool leaderMasterOrTank) -> bool
+    {
+        if (!member)
+            return false;
+        bool const sameMapAndInstance = member->GetMapId() == bot->GetMapId() &&
+            member->GetInstanceId() == bot->GetInstanceId();
+        if (!ai::LeaderFightAnchorEligible(leaderMasterOrTank, member == bot, member->IsAlive(),
+                member->IsInWorld(), member->IsBeingTeleported(), member->IsInCombat(), sameMapAndInstance))
+            return false;
+        float const distance = sServerFacade.GetDistance2d(bot, member);
+        return ai::LeaderFightApproachWanted(inCombatState, alive, hasTarget, joinAllowed,
+            member->IsInCombat(), sameMapAndInstance, distance, sPlayerbotAIConfig.reactDistance);
+    };
+
+    Player* const master = ai->GetMaster();
+    if (usable(master, true))
+        return master;
+    Group* const group = bot->GetGroup();
+    Player* const leader = group ? ObjectAccessor::FindPlayer(group->GetLeaderGUID()) : nullptr;
+    if (leader && leader != master && usable(leader, true))
+        return leader;
+    if (group)
+    {
+        Player* best = nullptr;
+        float bestDistance = 0.0f;
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (!member || member == master || member == leader || !PlayerbotAI::IsTank(member))
+                continue;
+            if (!usable(member, true))
+                continue;
+            float const distance = sServerFacade.GetDistance2d(bot, member);
+            if (!best || distance < bestDistance)
+            {
+                best = member;
+                bestDistance = distance;
+            }
+        }
+        if (best)
+            return best;
+    }
+    return nullptr;
+}
+
+bool ReachLeaderFightAction::isUseful()
+{
+    if (!ai::LeaderFightJoinAllowed(ai->HasStrategy("stay", ai->GetState()),
+            ai->HasStrategy("passive", ai->GetState())))
+        return false;
+    if (!ai->IsStateActive(BotState::BOT_STATE_COMBAT) || !bot->IsAlive() || !ai->CanMove())
+        return false;
+    if (ai::FollowBlockedByCast(bot->IsNonMeleeSpellCast(false, true, true)))
+        return false;
+    if (AI_VALUE(Unit*, "current target") || bot->GetVictim())
+        return false;
+    return FindAnchor(false) != nullptr;
+}
+
+bool ReachLeaderFightAction::Execute(Event& event)
+{
+    bool const hasTarget = AI_VALUE(Unit*, "current target") != nullptr || bot->GetVictim() != nullptr;
+    Unit* anchor = FindAnchor(hasTarget);
+    if (!anchor)
+        return false;
+    float const dx = bot->GetPositionX() - anchor->GetPositionX();
+    float const dy = bot->GetPositionY() - anchor->GetPositionY();
+    float const distance = std::sqrt(dx * dx + dy * dy);
+    float const stop = ai::kLeaderFightApproachStopYd;
+    if (distance <= stop)
+        return false;
+    float const t = stop / distance;
+    float const x = anchor->GetPositionX() + dx * t;
+    float const y = anchor->GetPositionY() + dy * t;
+    float const z = anchor->GetPositionZ() + (bot->GetPositionZ() - anchor->GetPositionZ()) * t;
+    return MoveTo2(WorldPosition(bot->GetMapId(), x, y, z), false, false, false, false, nullptr, "reach leader");
 }
 
 bool FleeToMasterAction::Execute(Event& event)

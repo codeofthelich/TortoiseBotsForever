@@ -39,6 +39,36 @@ namespace ai
             memberInCombat, joinAllowed, sightDistance, reactDistance);
     }
 
+    // Stop distance for the in-combat walk toward the leader: close enough to
+    // fight or see the leader's attackers without stacking on the leader.
+    constexpr float kLeaderFightApproachStopYd = 5.0f;
+
+    // Whether a candidate may anchor the leader-fight approach: the bot's
+    // master, group leader or a tank, not the bot itself, alive and present on
+    // the bot's map and instance and in combat.
+    inline bool LeaderFightAnchorEligible(bool leaderMasterOrTank, bool self, bool alive, bool inWorld,
+        bool beingTeleported, bool anchorInCombat, bool sameMapAndInstance)
+    {
+        return leaderMasterOrTank && !self && alive && inWorld && !beingTeleported &&
+            anchorInCombat && sameMapAndInstance;
+    }
+
+    // Whether a party bot in the combat state that cannot pick a target must
+    // walk toward its fighting leader/master/tank: alive, no target, the
+    // player order allows joining, the anchor fights on the same map and
+    // instance, and the bot is farther than the stop distance and no farther
+    // than ReactDistance.
+    inline bool LeaderFightApproachWanted(bool inCombatState, bool alive, bool hasTarget,
+        bool joinAllowed, bool anchorInCombat, bool sameMapAndInstance, float distance,
+        float reactDistance, float stopDistance = kLeaderFightApproachStopYd)
+    {
+        if (!inCombatState || !alive || hasTarget || !joinAllowed)
+            return false;
+        if (!sameMapAndInstance || !anchorInCombat || distance < 0.0f)
+            return false;
+        return distance > stopDistance && distance <= reactDistance;
+    }
+
     // Reach from which "party member to heal" may pick a tank/leader/master
     // in combat: the normal two-times heal envelope, extended to
     // AiPlayerbot.ReactDistance so a healer can walk to the tank the party is
