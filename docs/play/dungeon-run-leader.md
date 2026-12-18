@@ -381,7 +381,10 @@ The run protects itself with these rules:
   fights (including after the step advances), even while the run is paused. The target must stand within the run's pull radius
   (`kPullSkipOwnYd`, 15 yd) of the lead, or be an attacker in melee range of a party member within
   25 yd of the lead, and must not be a unit of or beside an unpulled plan pull or boss pack (a row walked through as a stealthed
-  pack still counts as unpulled, and so does the current pull or boss row's own camp before its pull); with no such target the
+  pack still counts as unpulled, and so does the current pull or boss row's own camp before its pull; with
+  `TortoiseBots.Run.StealthPassedDeadClear` on, a walked-through row stops counting as unpulled once the pack dies in a
+  later fight: a dead unit of its entries in its camp with no live unit of its entries in the fight, a complete combat
+  read while the party fights, and no other pull or boss row listing that entry at that place); with no such target the
   lead keeps its hold and the party fights the mob where it stands. A
   stopped or finished run's former
   lead is not sent at a mob, a fight the run lets go sends no retry, and an out-of-fight lead keeps its hold during the retreat at two

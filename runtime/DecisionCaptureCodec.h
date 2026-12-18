@@ -190,6 +190,7 @@ inline std::string TuningJson(const DungeonRun::RunTuning& tuning)
     out += ",\"walkMovingCapMs\":" + std::to_string(tuning.walkMovingCapMs);
     out += ",\"deepUnitYd\":" + EncodeFloating(tuning.deepUnitYd);
     out += ",\"wadeDepthYd\":" + EncodeFloating(tuning.wadeDepthYd);
+    out += ",\"stealthPassedDeadClear\":" + std::string(tuning.stealthPassedDeadClear ? "true" : "false");
     out += "}";
     return out;
 }
