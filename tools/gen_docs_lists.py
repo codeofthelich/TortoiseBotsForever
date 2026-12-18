@@ -130,6 +130,92 @@ def load_reference(root, guides):
     return plans
 
 
+def _plan_metadata_where(plan, where_clause, source, stmt, T):
+    """Plan predicate and evaluable guards from a WHERE on ai_dungeon_plan."""
+    plan_value = None
+    guards = []
+    for clause in T._split_outside(where_clause, r"\s+AND\s+"):
+        match = re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)
+        if match:
+            if plan_value is not None and plan_value != match.group(1):
+                raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+            plan_value = match.group(1)
+            continue
+        guards.append(clause)
+    if plan_value is None:
+        raise ValueError("%s: cannot apply plan metadata statement without a plan predicate: %s" % (
+            source, stmt[:120]))
+    if plan_value != plan:
+        return plan_value, None
+    parsed = []
+    for clause in guards:
+        match = re.fullmatch(r"`?(\w+)`?\s*=\s*('[^']*'|-?\d+(?:\.\d+)?)", clause, re.I)
+        if not match:
+            raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+        column = match.group(1).lower()
+        if column not in ("map", "comment"):
+            raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+        parsed.append((column, T._parse_sql_literal(match.group(2))))
+    return plan_value, parsed
+
+
+def _apply_plan_metadata(plan, map_id, comment, text, source, T):
+    values = {"map": int(map_id), "comment": str(comment)}
+    for stmt in T._split_sql_statements(text):
+        if not re.search(r"ai_dungeon_plan", stmt, re.I):
+            continue
+        m_upd = re.match(r"^UPDATE\s+`?ai_dungeon_plan`?\s+SET\s+", stmt, re.I | re.S)
+        if m_upd:
+            parts = T._split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")
+            if len(parts) < 2:
+                raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+            set_part, where_part = parts[0], " WHERE ".join(parts[1:])
+            plan_value, guards = _plan_metadata_where(plan, where_part, source, stmt, T)
+            if plan_value != plan:
+                continue
+            assigns = {}
+            for item in T._split_outside(set_part, r"\s*,\s*"):
+                match = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+                if not match:
+                    raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+                column = match.group(1).lower()
+                literal = T._parse_sql_literal(match.group(2))
+                if literal is None:
+                    raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+                if column in ("map", "comment"):
+                    assigns[column] = literal
+            if any(values[column] != value for column, value in guards):
+                continue
+            if "map" in assigns:
+                value = assigns["map"]
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+                values["map"] = value
+            if "comment" in assigns:
+                value = assigns["comment"]
+                if not isinstance(value, str):
+                    raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+                values["comment"] = value
+            continue
+        m_del = re.match(r"^DELETE\s+FROM\s+`?ai_dungeon_plan`?\s+WHERE\s+(.+)$", stmt, re.I | re.S)
+        if m_del:
+            plan_value, guards = _plan_metadata_where(plan, m_del.group(1), source, stmt, T)
+            if plan_value != plan:
+                continue
+            if any(values[column] != value for column, value in guards):
+                continue
+            raise ValueError("%s: cannot apply plan row deletion: %s" % (source, stmt[:120]))
+        if re.match(r"^(?:INSERT(?:\s+IGNORE)?|REPLACE)\s+INTO\s+`?ai_dungeon_plan`?\b", stmt, re.I):
+            if f"'{plan}'" in stmt:
+                raise ValueError("%s: cannot apply plan row insert: %s" % (source, stmt[:120]))
+            continue
+        if re.match(r"^(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue
+        if re.search(r"\b(?:INSERT|REPLACE|DELETE|UPDATE)\b", stmt, re.I):
+            raise ValueError("%s: cannot apply plan metadata statement: %s" % (source, stmt[:120]))
+    return values["map"], values["comment"]
+
+
 def load_plan_states(root, P, T):
     sql_dir = root / "forever" / "sql" / "world"
     files = sorted(sql_dir.glob("*.sql"))
@@ -157,24 +243,45 @@ def load_plan_states(root, P, T):
 
     order = sorted(texts)
     states = {}
+    unscoped_steps = {}
+    unscoped_meta = {}
+
+    def step_relevant(path, text, plan):
+        if plan in text:
+            return T._writes_plan_steps(text, plan)
+        if path not in unscoped_steps:
+            unscoped_steps[path] = T._writes_plan_steps(text, "\0")
+        return unscoped_steps[path]
+
+    def metadata_relevant(path, text, plan):
+        if plan in text:
+            return True
+        if path not in unscoped_meta:
+            try:
+                _apply_plan_metadata("\0", 0, "", text, path.name, T)
+            except ValueError:
+                unscoped_meta[path] = True
+            else:
+                unscoped_meta[path] = False
+        return unscoped_meta[path]
 
     def rows_for(plan):
         if plan in states:
             return states[plan]
         if plan not in shipped:
             raise ValueError("no ai_dungeon_plan row for %s" % plan)
-        base_path, _map_id, _comment = shipped[plan]
+        base_path, map_id, comment = shipped[plan]
         base_name = base_path.name
         rows, units = T.apply_migration({}, [], texts[base_path], plan, source=base_name)
         for path in order:
             if path.name <= base_name:
                 continue
             text = texts[path]
-            if plan not in text:
-                continue
-            if not T._writes_plan_steps(text, plan):
-                continue
-            rows, units = T.apply_migration(rows, units, text, plan, source=path.name)
+            if "ai_dungeon_plan" in text and metadata_relevant(path, text, plan):
+                map_id, comment = _apply_plan_metadata(plan, map_id, comment, text, path.name, T)
+            if "ai_dungeon_step" in text and step_relevant(path, text, plan):
+                rows, units = T.apply_migration(rows, units, text, plan, source=path.name)
+        shipped[plan] = (base_path, map_id, comment)
         states[plan] = rows
         return rows
 
@@ -280,8 +387,11 @@ def validate_bosses(plan, override, rows):
     if listed != boss_entries:
         raise ValueError("%s: bosses override lists %s, the plan's boss steps are %s" % (
             plan, listed, boss_entries))
+    referenced = []
+    for group in re.findall(r"\(([^)]*)\)", str(override)):
+        referenced.extend(int(value) for value in re.findall(r"(?<![\d-])\d+(?![\d-])", group))
     known = known_step_entries(rows) | boss_set
-    unknown = [entry for entry in mentioned if entry not in known]
+    unknown = sorted({entry for entry in referenced if entry not in known})
     if unknown:
         raise ValueError("%s: bosses override names entries not in the plan: %s" % (
             plan, ", ".join(str(entry) for entry in unknown)))
@@ -495,9 +605,19 @@ def main(argv=None):
         return 2
     changed = []
     for rel, text in docs.items():
-        if originals[rel] != text:
-            (root / rel).write_text(text, encoding="utf-8")
-            changed.append(rel)
+        if originals[rel] == text:
+            continue
+        path = root / rel
+        try:
+            current = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            current = None
+        if current != originals[rel]:
+            print("gen_docs_lists: %s changed while rendering; refusing to overwrite" % rel,
+                  file=sys.stderr)
+            return 2
+        path.write_text(text, encoding="utf-8")
+        changed.append(rel)
     if changed:
         for rel in changed:
             print("gen_docs_lists: wrote %s" % rel)

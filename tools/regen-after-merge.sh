@@ -43,6 +43,7 @@ is_generated() {
 touched=0
 live=""
 clean_paths=""
+keep_paths=""
 mixed="docs/README.md docs/manifest.yaml docs/play/dungeons-and-raids.md docs/play/dungeon-reference.md"
 base_dir=""
 produced_hashes=""
@@ -51,6 +52,13 @@ temp_core_repo=""
 
 is_mixed() {
     case " $mixed " in
+        *" $1 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_kept() {
+    case " $keep_paths " in
         *" $1 "*) return 0 ;;
         *) return 1 ;;
     esac
@@ -95,11 +103,11 @@ on_exit() {
                 restore_mixed "$path"
             done
             for path in $live; do
-                if is_mixed "$path"; then continue; fi
+                if is_mixed "$path" || is_kept "$path"; then continue; fi
                 git checkout --ours -- "$path" >/dev/null 2>&1 || git checkout -- "$path" >/dev/null 2>&1 || true
             done
             for path in $clean_paths; do
-                if is_mixed "$path"; then continue; fi
+                if is_mixed "$path" || is_kept "$path"; then continue; fi
                 git checkout -- "$path" >/dev/null 2>&1 || true
             done
             # test_run_knobs.py --fix moves citations before the full check runs. Restore the table
@@ -273,7 +281,8 @@ run() {
 base_dir=$(mktemp -d "${TMPDIR:-/tmp}/tbf-regen-base-XXXXXX")
 produced_hashes=$(mktemp "${TMPDIR:-/tmp}/tbf-regen-produced-XXXXXX")
 for path in $mixed; do
-    cp "$path" "$base_dir/$(printf '%s' "$path" | tr '/' '_')"
+    snap="$base_dir/$(printf '%s' "$path" | tr '/' '_')"
+    git cat-file blob ":$path" > "$snap"
 done
 
 touched=1
@@ -290,8 +299,11 @@ run python3 forever/tools/test_run_knobs.py --fix
 knob_after_fix=$(git hash-object -- forever/data/run-knobs-139.tsv)
 
 run python3 forever/tools/test_run_knobs.py
+record_produced forever/data/run-knobs-139.tsv
 run python3 forever/tools/gen_aiplayerbot_conf.py --check
+record_produced docs/server/config-keys.md forever/conf/aiplayerbot.conf.dist
 run python3 tools/gen_decision_capture.py --check
+record_produced runtime/DecisionCaptureFields.gen.h
 # The generated config must advertise no key nothing consumes. The loader also reads legacy keys the
 # generator leaves out (docs/server/config-keys.md lists them); those have no config line to mislead
 # anyone, so --conf makes only a shipped key fatal.
@@ -305,10 +317,12 @@ record_produced $mixed
 # The boss web tables come from the authored boss CSVs; the raids CSV is a byte copy.
 run python3 tools/boss_data.py build
 run python3 tools/boss_data.py check
+record_produced tools/observability/web/data/boss_abilities.json tools/observability/web/data/trash_abilities.json
 if ! cmp -s data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv; then
     run cp data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv
 fi
 run cmp -s data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv
+record_produced tools/observability/internal/bosstactics/raids.csv
 # The instance tables come from the pinned core when a checkout at that pin is available.
 pin=""
 if [ -f forever/PINNED_CORE ]; then
@@ -355,6 +369,7 @@ if [ -n "$core" ]; then
         --mmaps-list forever/data/forever-instances/mmaps-7509ecbf.txt \
         --out forever/data/forever-instances.csv \
         --md forever/docs/FOREVER-INSTANCES.md --check
+    record_produced forever/data/forever-instances.csv forever/docs/FOREVER-INSTANCES.md
 else
     pending_instances=""
     for path in forever/data/forever-instances.csv forever/docs/FOREVER-INSTANCES.md; do
@@ -411,31 +426,41 @@ if [ -n "$changed_mixed" ]; then
 fi
 
 if [ "$had_pending" = 1 ]; then
-    # Stage every rebuilt output, not only the conflicted paths: a generator can also change a file that
+    # Stage every validated output, not only the conflicted paths: a generator can also change a file that
     # merged cleanly, and the commits must not keep its stale copy. The input gate above guarantees that
     # no unrelated file is dirty, so these are the only changes from this run.
     # Record what the checks just validated, then confirm git staged exactly those bytes: an edit that
-    # lands between the checks and git add must not be resolved into the merge unnoticed.
+    # lands between the checks and git add must not be resolved into the merge unnoticed. Outputs not
+    # validated in this run (the instance tables without a core at the pin) are never staged.
     validated=$(mktemp)
     for path in $generated forever/data/run-knobs-139.tsv; do
-        if is_mixed "$path"; then
-            # Mixed docs were validated as the generator wrote them; do not accept a late save as
-            # the new expectation before staging.
-            want=$(hash_of "$path" "$produced_hashes")
-            now=$(git hash-object -- "$path" 2>/dev/null || true)
-            if [ -z "$want" ] || [ "$now" != "$want" ]; then
+        want=$(hash_of "$path" "$produced_hashes")
+        if [ -z "$want" ]; then
+            if ! git diff --quiet -- "$path"; then
+                keep_paths="$keep_paths $path"
                 rm -f "$validated"
-                echo "tbf-regen: $path changed after validation; review it before committing" >&2
+                echo "tbf-regen: $path changed while the generators ran; review it before committing" >&2
                 exit 1
             fi
-            printf '%s %s\n' "$path" "$want" >> "$validated"
-        else
-            printf '%s %s\n' "$path" "$(git hash-object -- "$path")" >> "$validated"
+            continue
         fi
+        now=$(git hash-object -- "$path" 2>/dev/null || true)
+        if [ "$now" != "$want" ]; then
+            keep_paths="$keep_paths $path"
+            rm -f "$validated"
+            echo "tbf-regen: $path changed after validation; review it before committing" >&2
+            exit 1
+        fi
+        printf '%s %s\n' "$path" "$want" >> "$validated"
     done
-    git add -- $generated forever/data/run-knobs-139.tsv
-    for path in $generated forever/data/run-knobs-139.tsv; do
-        want=$(awk -v p="$path" '$1 == p {print $2; exit}' "$validated")
+    stage_paths=""
+    while IFS=' ' read -r path want; do
+        [ -n "$path" ] || continue
+        stage_paths="$stage_paths $path"
+    done < "$validated"
+    git add -- $stage_paths
+    while IFS=' ' read -r path want; do
+        [ -n "$path" ] || continue
         staged=$(git rev-parse ":$path" 2>/dev/null || true)
         if [ "$staged" != "$want" ]; then
             rm -f "$validated"
@@ -444,7 +469,7 @@ if [ "$had_pending" = 1 ]; then
             echo "tbf-regen: $path changed while staging; review it before committing" >&2
             exit 1
         fi
-    done
+    done < "$validated"
     rm -f "$validated"
     # From here the index is published: a later failure must not roll back over it (that would discard
     # a save the final worktree check is asking the developer to review).

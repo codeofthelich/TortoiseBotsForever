@@ -98,7 +98,7 @@ class DocsListsTest(unittest.TestCase):
             "('new_plan', 999, 'plan v1, draft (not live-checked)');\n"
             "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
             "('new_plan', 0, 0, 'boss', 100, '', 'boss'),\n"
-            "('new_plan', 0, 1, 'boss', 101, '', 'final encounter');\n",
+            "('new_plan', 0, 1, 'boss', 101, '102', 'final encounter');\n",
             encoding="utf-8")
         (root / "forever/sql/world/2026_01_01_01_tortoisebots_plan_ref_plan.sql").write_text(
             "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
@@ -199,6 +199,76 @@ class DocsListsTest(unittest.TestCase):
             self.assertIn("| Old | 1 |", reference)
             self.assertNotIn("Test Boss (100)", reference)
 
+    def test_concurrent_save_before_later_document_write_is_not_overwritten(self):
+        sys.path.insert(0, str(REPO / "tools"))
+        import gen_docs_lists
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            original_write_text = Path.write_text
+            injected = []
+
+            def write_then_save(path, data, *args, **kwargs):
+                result = original_write_text(path, data, *args, **kwargs)
+                if path == root / "docs/README.md" and not injected:
+                    injected.append(True)
+                    reference = root / "docs/play/dungeon-reference.md"
+                    original_write_text(reference, reference.read_text(encoding="utf-8")
+                                        + "\nSaved during first write.\n", encoding="utf-8")
+                return result
+
+            stderr = io.StringIO()
+            with mock.patch.object(Path, "write_text", new=write_then_save):
+                with contextlib.redirect_stderr(stderr):
+                    rc = gen_docs_lists.main(["--root", str(root)])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("changed while rendering", stderr.getvalue())
+            self.assertIn("dungeon-reference.md", stderr.getvalue())
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("Saved during first write.", reference)
+            self.assertIn("| Old | 1 |", reference)
+            self.assertNotIn("Test Boss (100)", reference)
+
+    def test_later_plan_metadata_migrations_update_reference(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            ref = root / "forever/data/plans/reference/ref_plan.json"
+            data = json.loads(ref.read_text(encoding="utf-8"))
+            data["map"] = 1001
+            ref.write_text(json.dumps(data), encoding="utf-8")
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "UPDATE `ai_dungeon_plan` SET `map` = 1001, `comment` = 'plan v2, draft' "
+                "WHERE `plan` = 'ref_plan';\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Ref Instance | 1001 | `ref_plan` | Ref Boss (200) | Draft (not live-checked) |",
+                          reference)
+
+    def test_unsupported_plan_metadata_update_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "UPDATE `ai_dungeon_plan` SET `map` = 1001 WHERE `map` = 1000;\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("cannot apply plan metadata", result.stdout)
+
+    def test_unscoped_step_migration_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_all_plans.sql").write_text(
+                "UPDATE `ai_dungeon_step` SET `entry` = 999 WHERE `kind` = 'boss';\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("cannot apply", result.stdout)
+
     def test_reference_entry_requires_a_map_matching_sql(self):
         with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
             root = Path(name)
@@ -236,6 +306,8 @@ class DocsListsTest(unittest.TestCase):
             ('"Test Boss (100)"', False),
             ('"Final Boss (101), Test Boss (100)"', False),
             ('"Test Boss (100), Final Boss (101); both in order"', True),
+            ('"Test Boss (100), Final Boss (101, 102 second add)"', True),
+            ('"Test Boss (100, 999), Final Boss (101)"', False),
         ):
             with self.subTest(override=override), tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
                 root = Path(name)

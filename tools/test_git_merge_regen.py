@@ -106,6 +106,8 @@ if pathlib.Path(".fail-regen").exists():
 if pathlib.Path(".edit-readme-early").exists():
     path = pathlib.Path("docs/README.md")
     path.write_text(path.read_text() + "Saved paragraph early.\\n")
+if pathlib.Path(".edit-instances-late").exists():
+    pathlib.Path("forever/data/forever-instances.csv").write_text("late instances\\n")
 if pathlib.Path(".slow-regen").exists():
     pathlib.Path("runtime/DecisionCaptureFields.gen.h").write_text("slow\\n")
     time.sleep(1)
@@ -195,6 +197,8 @@ if "--check" in sys.argv:
     sys.exit(0)
 pathlib.Path("forever/data/forever-instances.csv").write_text("generated instances\\n")
 pathlib.Path("forever/docs/FOREVER-INSTANCES.md").write_text("generated instances md\\n")
+if pathlib.Path(".edit-boss-json-late").exists():
+    pathlib.Path("tools/observability/web/data/boss_abilities.json").write_text("late boss json\\n")
 """,
 }
 
@@ -828,6 +832,73 @@ class MergeDriverTest(unittest.TestCase):
         self.assertNotIn("M  docs/README.md", status)
         self.assertIn(" M docs/README.md", status)
         self.assertIn("UU " + GENERATED, status)
+
+    def test_late_edit_to_validated_output_is_rejected_and_preserved(self):
+        core, pin = self.make_core()
+        (self.root / "forever/PINNED_CORE").write_text(pin + "\n", encoding="utf-8")
+        self.git("add", "forever/PINNED_CORE")
+        self.git("commit", "-q", "-m", "pin core")
+        self.conflict_generated()
+        (self.root / ".edit-boss-json-late").write_text("late\n", encoding="utf-8")
+
+        regen = self.run_script("regen-after-merge.sh", check=False,
+                                env={"FOREVER_CORE": str(core)})
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("tools/observability/web/data/boss_abilities.json changed after validation",
+                      regen.stdout)
+        status = self.git("status", "--short")
+        self.assertIn("UU " + GENERATED, status)
+        self.assertNotIn("M  tools/observability/web/data/boss_abilities.json", status)
+        self.assertEqual((self.root / "tools/observability/web/data/boss_abilities.json").read_text(
+            encoding="utf-8"), "late boss json\n")
+        self.assertTrue(self.pending_path(self.git_dir()).is_file())
+
+    def test_skipped_instance_outputs_are_not_staged(self):
+        self.conflict_generated()
+        (self.root / ".edit-instances-late").write_text("late\n", encoding="utf-8")
+
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("forever/data/forever-instances.csv changed while the generators ran",
+                      regen.stdout)
+        status = self.git("status", "--short")
+        self.assertIn("UU " + GENERATED, status)
+        self.assertNotIn("M  forever/data/forever-instances.csv", status)
+        self.assertEqual((self.root / "forever/data/forever-instances.csv").read_text(
+            encoding="utf-8"), "late instances\n")
+        self.assertTrue(self.pending_path(self.git_dir()).is_file())
+
+    def test_save_between_guard_and_snapshot_is_rejected(self):
+        self.conflict_generated()
+        real_mktemp = shutil.which("mktemp")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        counter = self.root / ".mktemp-count"
+        wrapper = bin_dir / "mktemp"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "n=$(cat '%s' 2>/dev/null || echo 0)\n"
+            "n=$((n + 1))\n"
+            "printf '%%s\\n' \"$n\" > '%s'\n"
+            "if [ \"$n\" = 1 ]; then\n"
+            "  printf '\\nSaved before snapshot.\\n' >> '%s'\n"
+            "fi\n"
+            "exec '%s' \"$@\"\n" % (counter, counter, self.root / "docs/README.md", real_mktemp),
+            encoding="utf-8")
+        wrapper.chmod(0o755)
+        regen = self.run_script(
+            "regen-after-merge.sh", check=False,
+            env={"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]})
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("docs/README.md", regen.stdout)
+        readme = (self.root / "docs/README.md").read_text(encoding="utf-8")
+        self.assertIn("Saved before snapshot.", readme)
+        self.assertIn("Authored before.", readme)
+        status = self.git("status", "--short")
+        self.assertIn("UU " + GENERATED, status)
+        self.assertNotIn("M  docs/README.md", status)
+        self.assertIn(" M docs/README.md", status)
+        self.assertTrue(self.pending_path(self.git_dir()).is_file())
 
     def test_regen_cleanup_does_not_prune_unrelated_core_worktrees(self):
         core, pin = self.make_core()

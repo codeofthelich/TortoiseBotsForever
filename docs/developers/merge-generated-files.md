@@ -27,7 +27,9 @@ proof, level, blurbs and optional reference overrides in `docs/play/dungeons/<na
 guide has a small JSON entry in `forever/data/plans/reference/<plan>.json`. Never edit the guide rows or the
 reference tables by hand: `python3 tools/gen_docs_lists.py --check` fails when a committed copy differs from the
 generated one, and `tools/regen-after-merge.sh` runs the generator after a merge. Each guide front matter and each
-reference JSON carries the plan's `map`, which the generator validates against the plan SQL.
+reference JSON carries the plan's `map`, which the generator validates against the plan SQL. The generator replays
+later plan migrations in filename order, including plan metadata updates, and fails on migration shapes it does not
+support instead of leaving a stale row.
 
 `forever/data/run-knobs-139.tsv` is **not** fully generated: its rows carry authored notes, so it merges
 normally. Only its `file:line` citations move with the code, and `tools/regen-after-merge.sh` refreshes
@@ -86,8 +88,9 @@ step exits non-zero, including the config-usage check, so a config key nothing c
 merge like a stale generated file; the `--conf` scope makes only a key the generated config actually
 advertises fatal, because the loader still reads legacy keys that no compiled file uses and the
 generator deliberately leaves out (`docs/server/config-keys.md` lists them).
-Only when all of them pass does it stage every output (every generated file and the refreshed
-run-knob table, which the generators read) and clear the pending list. A failure keeps the list and the
+Only when all of them pass does it stage every output it validated (every generated file and the refreshed
+run-knob table, which the generators read) and clear the pending list; an instance table whose core
+checkout was missing is never staged automatically. A failure keeps the list and the
 conflict and restores the outputs the run had written, so you can fix the source and run it again from
 the same state; once the outputs are staged, a later failure leaves them staged for review instead.
 
