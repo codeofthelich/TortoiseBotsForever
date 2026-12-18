@@ -6,46 +6,27 @@
 // Two compositions share this file:
 //
 //  * `CompositionAt`, the balanced sequence of W0: the serial of the character (0, 1, 2 ... as the pool grows) picks the
-//    faction (alternating) and the race (the four of that faction in turn), so any even number of picks is 50/50 and every
-//    vanilla race appears as often as the rest (100 picks: 12 or 13 each). The class roll only picks within the race's own
-//    vanilla class list, so a pair the client could not make (human death knight, orc paladin, tauren rogue) never comes out.
+//    faction (alternating) and the race (the four vanilla races of that faction in turn), so any even number of picks is
+//    50/50 and every vanilla race appears as often as the rest (100 picks: 12 or 13 each). The class roll only picks within
+//    the race's Forever class list (ForeverRacePairs.h), so a pair Forever does not offer never comes out.
 //  * `CensusCompositionAt`, the live-server shares of aotc.gg (TortoiseBots.Pool.CensusComposition): the class by its share
-//    of its faction, the race within the faction by its share and only among the races the class can be, the gender by the
-//    class's female share. The faction still alternates with the serial, so the pool stays 50/50.
+//    of its faction, the race within the faction by its share and only among the Forever pairs the class can be, the gender
+//    by the class's female share. The faction still alternates with the serial, so the pool stays 50/50.
 //
 // Race and class ids are the client's (SharedDefines.h): races 1 human, 2 orc, 3 dwarf, 4 night elf, 5 undead, 6 tauren,
 // 7 gnome, 8 troll, 95 High Order Skyborne (Alliance), 96 Windshaper Skyborne (Horde); classes 1 warrior, 2 paladin,
-// 3 hunter, 4 rogue, 5 priest, 7 shaman, 8 mage, 9 warlock, 11 druid. Other race ids are never pool races.
+// 3 hunter, 4 rogue, 5 priest, 7 shaman, 8 mage, 9 warlock, 11 druid. Other race ids are never pool races. The pairs
+// themselves are the one table in ForeverRacePairs.h (forever/data/forever-race-class-pairs.csv).
+
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 
 namespace TortoiseBots
 {
 namespace world
 {
-
-inline constexpr std::uint8_t RaceHuman = 1;
-inline constexpr std::uint8_t RaceOrc = 2;
-inline constexpr std::uint8_t RaceDwarf = 3;
-inline constexpr std::uint8_t RaceNightElf = 4;
-inline constexpr std::uint8_t RaceUndead = 5;
-inline constexpr std::uint8_t RaceTauren = 6;
-inline constexpr std::uint8_t RaceGnome = 7;
-inline constexpr std::uint8_t RaceTroll = 8;
-inline constexpr std::uint8_t RaceSkyborneAlliance = 95;
-inline constexpr std::uint8_t RaceSkyborneHorde = 96;
-
-inline constexpr std::uint8_t ClassWarrior = 1;
-inline constexpr std::uint8_t ClassPaladin = 2;
-inline constexpr std::uint8_t ClassHunter = 3;
-inline constexpr std::uint8_t ClassRogue = 4;
-inline constexpr std::uint8_t ClassPriest = 5;
-inline constexpr std::uint8_t ClassShaman = 7;
-inline constexpr std::uint8_t ClassMage = 8;
-inline constexpr std::uint8_t ClassWarlock = 9;
-inline constexpr std::uint8_t ClassDruid = 11;
 
 struct PoolComposition
 {
@@ -64,40 +45,34 @@ inline bool IsAllianceRace(std::uint8_t race)
     return race == RaceHuman || race == RaceDwarf || race == RaceNightElf || race == RaceGnome || race == RaceSkyborneAlliance;
 }
 
-// The class list of a race, in the order the sequence visits them; `count` is 0 for a race outside 1-8.
+// The class list of a race in the Forever table, in the order the sequence visits them; `count` is 0 for a race outside
+// the table. Every entry is a Forever pair (ForeverRacePairs.h).
 inline std::uint8_t const* ClassesOfRace(std::uint8_t race, std::uint8_t& count)
 {
-    static std::uint8_t const human[] = { ClassWarrior, ClassPaladin, ClassRogue, ClassPriest, ClassMage, ClassWarlock };
-    static std::uint8_t const orc[] = { ClassWarrior, ClassHunter, ClassRogue, ClassShaman, ClassWarlock };
-    static std::uint8_t const dwarf[] = { ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest };
+    static std::uint8_t const human[] = { ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest, ClassMage, ClassWarlock };
+    static std::uint8_t const orc[] = { ClassWarrior, ClassHunter, ClassRogue, ClassShaman, ClassMage, ClassWarlock };
+    static std::uint8_t const dwarf[] = { ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest, ClassShaman };
     static std::uint8_t const nightElf[] = { ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassDruid };
-    static std::uint8_t const undead[] = { ClassWarrior, ClassRogue, ClassPriest, ClassMage, ClassWarlock };
+    static std::uint8_t const undead[] = { ClassWarrior, ClassPaladin, ClassRogue, ClassPriest, ClassMage, ClassWarlock };
     static std::uint8_t const tauren[] = { ClassWarrior, ClassHunter, ClassShaman, ClassDruid };
-    static std::uint8_t const gnome[] = { ClassWarrior, ClassRogue, ClassMage, ClassWarlock };
-    static std::uint8_t const troll[] = { ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassShaman, ClassMage };
+    static std::uint8_t const gnome[] = { ClassWarrior, ClassRogue, ClassPriest, ClassMage, ClassWarlock };
+    static std::uint8_t const troll[] = { ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassShaman, ClassMage, ClassWarlock };
+    static std::uint8_t const skyborneAlliance[] = { ClassWarrior, ClassHunter, ClassRogue, ClassMage, ClassDruid };
+    static std::uint8_t const skyborneHorde[] = { ClassWarrior, ClassHunter, ClassRogue, ClassShaman, ClassDruid };
     switch (race)
     {
-        case RaceHuman:    count = sizeof(human) / sizeof(human[0]);    return human;
-        case RaceOrc:      count = sizeof(orc) / sizeof(orc[0]);        return orc;
-        case RaceDwarf:    count = sizeof(dwarf) / sizeof(dwarf[0]);    return dwarf;
-        case RaceNightElf: count = sizeof(nightElf) / sizeof(nightElf[0]); return nightElf;
-        case RaceUndead:   count = sizeof(undead) / sizeof(undead[0]);  return undead;
-        case RaceTauren:   count = sizeof(tauren) / sizeof(tauren[0]);  return tauren;
-        case RaceGnome:    count = sizeof(gnome) / sizeof(gnome[0]);    return gnome;
-        case RaceTroll:    count = sizeof(troll) / sizeof(troll[0]);    return troll;
-        default:           count = 0;                                   return nullptr;
+        case RaceHuman:            count = sizeof(human) / sizeof(human[0]);                  return human;
+        case RaceOrc:              count = sizeof(orc) / sizeof(orc[0]);                      return orc;
+        case RaceDwarf:            count = sizeof(dwarf) / sizeof(dwarf[0]);                  return dwarf;
+        case RaceNightElf:         count = sizeof(nightElf) / sizeof(nightElf[0]);            return nightElf;
+        case RaceUndead:           count = sizeof(undead) / sizeof(undead[0]);                return undead;
+        case RaceTauren:           count = sizeof(tauren) / sizeof(tauren[0]);                return tauren;
+        case RaceGnome:            count = sizeof(gnome) / sizeof(gnome[0]);                  return gnome;
+        case RaceTroll:            count = sizeof(troll) / sizeof(troll[0]);                  return troll;
+        case RaceSkyborneAlliance: count = sizeof(skyborneAlliance) / sizeof(skyborneAlliance[0]); return skyborneAlliance;
+        case RaceSkyborneHorde:    count = sizeof(skyborneHorde) / sizeof(skyborneHorde[0]);  return skyborneHorde;
+        default:                   count = 0;                                                 return nullptr;
     }
-}
-
-// Whether the client can make this race and class at all.
-inline bool IsVanillaPair(std::uint8_t race, std::uint8_t klass)
-{
-    std::uint8_t count = 0;
-    std::uint8_t const* classes = ClassesOfRace(race, count);
-    for (std::uint8_t i = 0; classes && i < count; ++i)
-        if (classes[i] == klass)
-            return true;
-    return false;
 }
 
 // Every race a composition can roll, one bit each: the host retires a race whose character creation the core refused, for the
@@ -155,9 +130,9 @@ inline std::uint8_t GenderAt(std::uint32_t roll)
 // share from census-class-gender.csv. `CensusCompositionAt` uses them as relative weights; rounding leaves some tables
 // summing to 999 or 1001, which only changes the last digit of a pick's odds.
 //
-// The valid race/class pairs are the rows of ForeverCore's `playercreateinfo` (the client's CharBaseInfo for Classic 1.60
-// plus the custom Skyborne and Undead Paladin rows), not the vanilla pairs of `IsVanillaPair`: Forever lets a dwarf be a
-// shaman and an undead a paladin. Every most and least played pair of census-race-class-pairs.csv is in this table.
+// The valid race/class pairs are the Forever client's character creation pairs (ForeverRacePairs.h, from
+// forever/data/forever-race-class-pairs.csv): Forever lets a dwarf be a shaman and an undead a paladin, but not a tauren
+// mage or a night elf warlock. Every most and least played pair of census-race-class-pairs.csv is in that table.
 
 struct CensusShare
 {
@@ -193,37 +168,6 @@ inline constexpr CensusShare kCensusFemaleShares[] = {
 inline bool IsCensusRace(std::uint8_t race)
 {
     return IsVanillaRace(race) || race == RaceSkyborneAlliance || race == RaceSkyborneHorde;
-}
-
-// The classes ForeverCore's playercreateinfo can make for that race, as a bit mask of `1 << class id` (0 = no pair).
-inline std::uint16_t CensusClassMask(std::uint8_t race)
-{
-    auto mask = [](std::initializer_list<std::uint8_t> classes)
-    {
-        std::uint16_t out = 0;
-        for (std::uint8_t klass : classes)
-            out = std::uint16_t(out | (1u << klass));
-        return out;
-    };
-    switch (race)
-    {
-        case RaceHuman:            return mask({ ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest, ClassMage, ClassWarlock });
-        case RaceOrc:              return mask({ ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassShaman, ClassMage, ClassWarlock });
-        case RaceDwarf:            return mask({ ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest, ClassShaman, ClassMage, ClassWarlock });
-        case RaceNightElf:         return mask({ ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassMage, ClassWarlock, ClassDruid });
-        case RaceUndead:           return mask({ ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest, ClassMage, ClassWarlock });
-        case RaceTauren:           return mask({ ClassWarrior, ClassPaladin, ClassHunter, ClassRogue, ClassPriest, ClassShaman, ClassMage, ClassWarlock, ClassDruid });
-        case RaceGnome:            return mask({ ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassMage, ClassWarlock });
-        case RaceTroll:            return mask({ ClassWarrior, ClassHunter, ClassRogue, ClassPriest, ClassShaman, ClassMage, ClassWarlock, ClassDruid });
-        case RaceSkyborneAlliance: return mask({ ClassWarrior, ClassHunter, ClassRogue, ClassMage, ClassDruid });
-        case RaceSkyborneHorde:    return mask({ ClassWarrior, ClassHunter, ClassRogue, ClassShaman, ClassDruid });
-        default:                   return 0;
-    }
-}
-
-inline bool IsCensusPair(std::uint8_t race, std::uint8_t klass)
-{
-    return (CensusClassMask(race) & (1u << klass)) != 0;
 }
 
 // A class's share of its faction (0 Alliance, 1 Horde); 0 for an id outside the tables.
@@ -266,10 +210,11 @@ struct CensusPoolComposition
 };
 
 // The next character in census order: class first (`classRoll`), then a race of the serial's faction that can be that class
-// (`raceRoll`), then the gender from the class's female share (`genderRoll` in 0..999). A roll that finds no valid race
-// cannot happen: every class has a race in each faction, and the unit test checks it. Races in `retiredRaces` (the core
-// refused to create them) are not rolled; when none of the class's races is left the composition has no race (0) and the
-// caller skips it. The faction still alternates with the serial, so any even pool is 50/50.
+// (`raceRoll`), then the gender from the class's female share (`genderRoll` in 0..999). Only Forever pairs come out
+// (ForeverRacePairs.h): a class with no allowed race in the faction (with the retired ones skipped) is left out of the
+// class roll, so another allowed pair of the faction is picked instead of a forbidden pair. When no pair of the faction is
+// left the composition has no race (0) and the caller skips it. The faction still alternates with the serial, so any even
+// pool is 50/50.
 inline CensusPoolComposition CensusCompositionAt(std::uint32_t serial, std::uint32_t classRoll, std::uint32_t raceRoll,
     std::uint32_t genderRoll, std::uint16_t retiredRaces = 0)
 {
@@ -281,31 +226,47 @@ inline CensusPoolComposition CensusCompositionAt(std::uint32_t serial, std::uint
     std::size_t const raceCount = faction ? sizeof(kCensusHordeRaces) / sizeof(kCensusHordeRaces[0])
                                           : sizeof(kCensusAllianceRaces) / sizeof(kCensusAllianceRaces[0]);
 
+    auto raceAllowed = [&](std::uint8_t race, std::uint8_t klass)
+    {
+        return IsForeverPair(race, klass) && !(retiredRaces & CompositionRaceBit(race));
+    };
+    auto raceTotalFor = [&](std::uint8_t klass)
+    {
+        std::uint32_t sum = 0;
+        for (std::size_t i = 0; i < raceCount; ++i)
+            if (raceAllowed(races[i].id, klass))
+                sum += races[i].permille;
+        return sum;
+    };
+
     CensusPoolComposition pick;
     std::uint32_t total = 0;
     for (std::size_t i = 0; i < classCount; ++i)
-        total += classes[i].permille;
-    std::uint32_t roll = classRoll % total;
-    for (std::size_t i = 0; i < classCount; ++i)
-    {
-        if (roll < classes[i].permille)
-        {
-            pick.klass = classes[i].id;
-            break;
-        }
-        roll -= classes[i].permille;
-    }
-
-    total = 0;
-    for (std::size_t i = 0; i < raceCount; ++i)
-        if (IsCensusPair(races[i].id, pick.klass) && !(retiredRaces & CompositionRaceBit(races[i].id)))
-            total += races[i].permille;
+        if (raceTotalFor(classes[i].id))
+            total += classes[i].permille;
     if (total)
     {
-        roll = raceRoll % total;
+        std::uint32_t roll = classRoll % total;
+        for (std::size_t i = 0; i < classCount; ++i)
+        {
+            if (!raceTotalFor(classes[i].id))
+                continue;
+            if (roll < classes[i].permille)
+            {
+                pick.klass = classes[i].id;
+                break;
+            }
+            roll -= classes[i].permille;
+        }
+    }
+
+    if (pick.klass)
+    {
+        std::uint32_t const raceTotal = raceTotalFor(pick.klass);
+        std::uint32_t roll = raceRoll % raceTotal;
         for (std::size_t i = 0; i < raceCount; ++i)
         {
-            if (!IsCensusPair(races[i].id, pick.klass) || (retiredRaces & CompositionRaceBit(races[i].id)))
+            if (!raceAllowed(races[i].id, pick.klass))
                 continue;
             if (roll < races[i].permille)
             {
@@ -323,10 +284,10 @@ inline CensusPoolComposition CensusCompositionAt(std::uint32_t serial, std::uint
 // --- Lineage succession -----------------------------------------------------------------------------------------------------
 //
 // A lineage alt keeps its parent's faction and takes a class the line does not have yet (runtime/LineagePolicy.h). The
-// classes a faction can make are the union of its races' playercreateinfo pairs, and a race for the picked class is one
-// of the faction's census races that can be it, so the pair is always creatable.
+// classes a faction can make are the union of its races' Forever pairs, and a race for the picked class is one of the
+// faction's census races that can be it, so the pair is always one Forever offers.
 
-// The classes ForeverCore can make in a faction, as a bit mask of `1 << class` (0 = no race of the faction).
+// The classes Forever can make in a faction, as a bit mask of `1 << class` (0 = no race of the faction).
 inline std::uint16_t CensusFactionClassMask(std::uint8_t faction)
 {
     CensusShare const* races = faction ? kCensusHordeRaces : kCensusAllianceRaces;
@@ -334,7 +295,7 @@ inline std::uint16_t CensusFactionClassMask(std::uint8_t faction)
                                       : sizeof(kCensusAllianceRaces) / sizeof(kCensusAllianceRaces[0]);
     std::uint16_t mask = 0;
     for (std::size_t i = 0; i < count; ++i)
-        mask = std::uint16_t(mask | CensusClassMask(races[i].id));
+        mask = std::uint16_t(mask | ForeverClassMask(races[i].id));
     return mask;
 }
 
@@ -352,7 +313,7 @@ inline std::uint8_t CensusRaceForClass(std::uint8_t faction, std::uint8_t klass,
     for (std::size_t i = 0; i < count; ++i)
     {
         std::uint8_t const race = races[i].id;
-        if ((CensusClassMask(race) & (1u << klass)) && !(retiredRaces & CompositionRaceBit(race)))
+        if ((ForeverClassMask(race) & std::uint16_t(1u << klass)) && !(retiredRaces & CompositionRaceBit(race)))
             valid[validCount++] = race;
     }
     if (!validCount)

@@ -1,11 +1,11 @@
 """Mage nukes no longer fall back to the wand; the raid wand row needs a raid group.
 
-On Turtle each wand shot renews the GCD (ai/playerbot/WandPolicy.h), so a nuke
-whose "shoot" alternative fired once on a GCD refusal kept the wand going
-(Zul'Farrak: frost mages wanded 30-33% of the fight at 76-83% mana). The
-"no mana" row still wands below 5% mana. The raid "has aggro -> shoot" row
-runs in every dungeon (PlayerbotAI::IsInRaid), so it asks for a real raid
-group, the same test as the wand stop's exception (RaidAggroWand).
+On ForeverCore a wand shot is an auto-repeat cast with TRIGGERED_IGNORE_GCD
+(ai/playerbot/WandPolicy.h), so a nuke refusal must not start the wand via a
+fallback. Wand casters use the "wand low mana" threshold row and the solo
+"finish with wand" row; the raid "has aggro -> shoot" row runs in every
+dungeon (PlayerbotAI::IsInRaid), so it asks for a real raid group, the same
+test as the wand stop's exception (RaidAggroWand).
 """
 import pathlib
 import re
@@ -37,8 +37,12 @@ class WandFallbackWiringTest(unittest.TestCase):
                 continue  # mod-playerbots port, not registered by MageAiObjectContext
             self.assertNotRegex(path.read_text(), r'ACTION_NODE_A\([^)]*"shoot"\)', path.name)
 
-    def test_no_mana_row_still_wands(self):
-        self.assertRegex(MAGE, r'"no mana",\s*NextAction::array\(0, new NextAction\("shoot", ACTION_NORMAL\)')
+    def test_wand_threshold_and_finish_rows_wands(self):
+        shadow = (STRATEGY / "priest/ShadowPriestStrategy.cpp").read_text()
+        priest = (STRATEGY / "priest/PriestStrategy.cpp").read_text()
+        for text in (MAGE, shadow, WARLOCK, priest):
+            self.assertRegex(text, r'"wand low mana",\s*NextAction::array\(0, new NextAction\("shoot", ACTION_NORMAL\)')
+            self.assertRegex(text, r'"finish with wand",\s*NextAction::array\(0, new NextAction\("shoot", ACTION_NORMAL\)')
 
     def test_mana_short_row_per_spec(self):
         ctx = (STRATEGY / "mage/MageAiObjectContext.cpp").read_text()
@@ -70,9 +74,10 @@ class WandFallbackWiringTest(unittest.TestCase):
         for fn in (row, stop):
             self.assertIn("RaidAggroWandRow(group && group->isRaidGroup(),", fn)
 
-    def test_stop_waits_for_spell_gcd_too(self):
+    def test_stop_waits_for_own_spell_gcd_only(self):
         fn = body(SPELL_ACTIONS, "bool StopWandAction::Execute(Event& event)")
-        self.assertIn("WandStopWaitMs(bot->getAttackTimer(RANGED_ATTACK), ai->SpellGlobalCooldownRemainingMs(), sPlayerbotAIConfig.reactDelay)", fn)
+        self.assertIn("WandStopWaitMs(ai->SpellGlobalCooldownRemainingMs(), sPlayerbotAIConfig.reactDelay)", fn)
+        self.assertNotIn("getAttackTimer(RANGED_ATTACK)", fn)
         ai = (ROOT / "ai/playerbot/PlayerbotAISpells.cpp").read_text()
         # Every own-cast path records the GCD right after a successful prepare.
         self.assertEqual(len(re.findall(r"NoteSpellGlobalCooldown\(pSpellInfo\);", ai)), 3)

@@ -329,6 +329,7 @@ class Behaviour(unittest.TestCase):
                         "forever/src/host/gear/TbGearMode.h", "forever/src/host/gear/TbGearMode.cpp",
                         "runtime/policy/gear/GearRefitPolicy.h",
                         "ai/playerbot/policy/world/PoolRegistryPolicy.h",
+                        "ai/playerbot/policy/world/ForeverRacePairs.h",
                         "ai/playerbot/policy/world/PoolCompositionPolicy.h",
                         "ai/playerbot/policy/world/PoolClientPairsPolicy.h",
                         "ai/playerbot/policy/world/PoolPurgePolicy.h",

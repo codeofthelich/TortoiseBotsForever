@@ -24,6 +24,14 @@ namespace roster
 // serverProtocol (1) >= C.MIN_MODULE_PROTOCOL (0) (Core.lua CompatProblem).
 inline constexpr unsigned kAddonProtocol = 1;
 inline constexpr unsigned kMinAddonProtocol = 1;
+// #1292: the oldest TBF Manager release that commands bots over the addon channel and never falls back to a GM-only
+// `.tb` chat word. Handshake cap `min-addon=<version>`; older addons ignore the unknown token, the new addon shows
+// its update notice. The addon repo reads this token; the server only advertises it.
+inline constexpr char const* kMinAddonVersion = "1.1.0";
+inline std::string MinAddonCap()
+{
+    return std::string("min-addon=") + kMinAddonVersion;
+}
 
 // The roster CAPS line: the fixed tokens earned by this piece plus what the
 // other pieces advertised at startup (AdvertisedCaps), with "tb-gm" last when
@@ -42,7 +50,7 @@ inline std::vector<std::string> CapsFor(std::vector<std::string> advertisedCaps,
     // live (empty until the guild-bot stores land). The advertised extras
     // arrive sorted from the channel; "tb-gm" stays per-requester, never in
     // the shared set.
-    std::vector<std::string> caps = { "claimed-roster" };
+    std::vector<std::string> caps = { "claimed-roster", MinAddonCap() };
     caps.insert(caps.end(), advertisedCaps.begin(), advertisedCaps.end());
     if (hasTbPermission)
         caps.push_back("tb-gm");

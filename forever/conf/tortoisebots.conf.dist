@@ -468,10 +468,10 @@ TortoiseBots.World.Professions = 1
 #                     restart: the node list and every node's area are read at start (about 2.5 s for the two
 #                     continents); turning it off stops the trips on reload. Each decision is logged as a
 #                     "[W7] gather-need" line.
-#        Default:     0
+#        Default:     1
 #
 
-TortoiseBots.World.GatherTrips = 0
+TortoiseBots.World.GatherTrips = 1
 
 #
 #    TortoiseBots.World.Fishing
@@ -920,12 +920,11 @@ TortoiseBots.Pool.CensusComposition = 1
 
 #
 #    TortoiseBots.Pool.ClientPairs
-#        Description: Create new pool characters only with a race/class pair the game client's character creation offers
-#                     (WoW Forever 1.60.1: the vanilla pairs plus human hunter, orc mage, dwarf shaman, undead paladin,
-#                     gnome priest, troll warlock and both Skyborne races). A rolled pair the client does not offer keeps
-#                     its race and takes a class the client gives it; a lineage alt keeps its class and takes a race the
-#                     client gives it. 0 allows every pair ForeverCore can create, including some no player can make
-#                     (a tauren paladin). Read by `.tb pool create`, the pool's refill and lineage alts.
+#        Description: Kept for older configurations. The pool now always creates only race/class pairs the Forever
+#                     client's character creation offers (forever/data/forever-race-class-pairs.csv: the vanilla pairs
+#                     plus human hunter, orc mage, dwarf shaman, undead paladin, gnome priest, troll warlock and both
+#                     Skyborne races), so this key no longer admits any other pair. Read by `.tb pool create`, the
+#                     pool's refill and lineage alts.
 #        Default:     0
 #
 

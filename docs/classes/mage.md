@@ -60,7 +60,8 @@ Mages provide high-burst ranged spell DPS, dependable crowd control (*Polymorph*
 <summary>Wand and mana recovery details</summary>
 
 - When the primary filler is out of mana reach, the bot fires cheaper *Frostbolt* before falling back to the wand.
-- While out of mana (below 5%), the bot relies on *Shoot* to keep damage going.
+- Below `AiPlayerbot.LowMana` (default 15 %), the wand is the main damage: mana-costing damage spells yield to *Shoot*, while heals, shields, *Polymorph* and other emergencies stay available.
+- Solo, a mob within three wand hits of death is finished with the wand instead of another nuke.
 - Wand swings stand down as soon as filler spells are affordable again, or when a *Polymorph* target is queued for crowd control.
 
 </details>

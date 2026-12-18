@@ -692,6 +692,11 @@ void ai::StandLeashPetSupervise(PlayerbotAI* ai, Player* bot)
     tbhost::pet::HandlePetAction(bot->GetSession(), pet->GetGUID(), command, ObjectGuid());
 }
 
+Unit* PetAttackAction::GetTarget()
+{
+    return PetAttackTarget(ai);
+}
+
 bool PetAttackAction::isUseful()
 {
     Pet* pet = bot->GetPet();

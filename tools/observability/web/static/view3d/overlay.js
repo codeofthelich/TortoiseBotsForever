@@ -653,6 +653,12 @@
       const sig = party.map((p) => p.id).join("|");
       if (sig !== lastPartySig) {
         lastPartySig = sig;
+        for (const id of partyCards.keys()) {
+          if (party.some(p => p.id === id)) continue;
+          partyCards.delete(id);
+          deadSinceMs.delete(id);
+          colorByUnitId.delete(id);
+        }
         partyList.replaceChildren(...party.map((p) => ensurePartyCard(p.id).card));
       }
       for (const p of party) {
@@ -844,7 +850,7 @@
         lastFightDurationMs = rawFight.fight_ms || (rawAnswer && rawAnswer.meters && rawAnswer.meters.last_fight_ms) || 0;
         lastFightName = Core.cleanText(rawFight.name || (m.fight && m.fight.name) || "", 48);
       }
-      const effectiveMeters = (m.meters.rows.length || !lastFightMeters)
+      const effectiveMeters = (m.inCombat || m.meters.rows.length || !lastFightMeters)
         ? m.meters
         : Core.normalizeMeters({ window_s: 10, units: [], fight: lastFightMeters }, null, { tab: meterTab, scope: meterScope });
 
@@ -852,13 +858,21 @@
       const hasAnyVal = rows.some((r) => r.value > 0);
       meterPanel.hidden = !m.hasUnits && !rows.length;
 
+      const taken = effectiveMeters.tab === "taken";
+      const unavailable = taken && !rows.length;
+      meterScopeBtn.hidden = unavailable;
+      meterScopeBtn.disabled = taken && !effectiveMeters.hasWindowTaken;
+      meterScopeBtn.title = meterScopeBtn.disabled ? "Damage taken is only recorded for the full fight" : "";
       meterScopeBtn.textContent = effectiveMeters.scope === "fight" ? "Fight" : "10 s";
       meterScopeBtn.className = "v3d-tab" + (effectiveMeters.scope === "fight" ? " is-active" : "");
 
       const isHeal = effectiveMeters.tab === "heal";
-      const sumRate = Core.formatCompactNum(isHeal ? effectiveMeters.totalHps : effectiveMeters.totalDps) + "/s";
+      const sumRate = taken ? Core.formatCompactNum(rows.reduce((sum, r) => sum + r.taken, 0)) + " taken"
+        : Core.formatCompactNum(isHeal ? effectiveMeters.totalHps : effectiveMeters.totalDps) + "/s";
       const endedName = effectiveMeters.fightName || (m.fight && m.fight.name) || lastFightName;
-      if (!m.inCombat && (effectiveMeters.durationText || lastFightDurationMs > 0) && hasAnyVal) {
+      if (unavailable) {
+        meterMeta.textContent = "";
+      } else if (!m.inCombat && (effectiveMeters.durationText || lastFightDurationMs > 0) && hasAnyVal) {
         const dur = effectiveMeters.durationText || Core.formatMMSS(lastFightDurationMs / 1000);
         meterMeta.textContent = "Last fight" + (endedName ? " · " + endedName : "") + " · " + dur;
       } else if (m.inCombat && effectiveMeters.scope === "fight") {
@@ -869,12 +883,17 @@
         meterMeta.textContent = "";
       }
 
+      for (const id of meterRows.keys()) {
+        if (hasAnyVal && rows.some(r => r.id === id)) continue;
+        meterRows.delete(id);
+        if (!partyCards.has(id)) colorByUnitId.delete(id);
+      }
       if (!rows.length || !hasAnyVal) {
         lastMeterOrderSig = "";
         const empty = el(doc, "div", "v3d-meter-empty");
-        empty.textContent = !m.inCombat
-          ? "No fight yet"
-          : (effectiveMeters.tab === "heal" ? "No healing yet" : (effectiveMeters.tab === "taken" ? "No damage taken yet" : "No damage yet"));
+        if (!m.inCombat) empty.textContent = "No fight yet";
+        else if (unavailable) empty.textContent = "Damage taken unavailable";
+        else empty.textContent = isHeal ? "No healing yet" : (taken ? "No damage taken yet" : "No damage yet");
         meterList.replaceChildren(empty);
         return;
       }
@@ -927,8 +946,8 @@
 
         c.spBox.hidden = !open;
         if (open) {
-          const spells = isHeal ? r.heal_spells : r.dmg_spells;
-          const spSig = (spells || []).slice(0, 5).map((sp) => sp.spell + ":" + sp.amount + ":" + sp.hits + ":" + sp.critPct).join("|");
+          const spells = taken ? [] : (isHeal ? r.heal_spells : r.dmg_spells);
+          const spSig = effectiveMeters.tab + "|" + spells.slice(0, 5).map((sp) => sp.spell + ":" + sp.amount + ":" + sp.hits + ":" + sp.critPct).join("|");
           if (spSig !== c.spellSig) {
             c.spellSig = spSig;
             c.spBox.replaceChildren();
@@ -1078,6 +1097,12 @@
 
     return {
       update,
+      clearFight() {
+        lastFightMeters = null;
+        lastFightDurationMs = 0;
+        lastFightName = expandedMeterId = lastTickerKey = "";
+        deadSinceMs.clear();
+      },
       host,
       bossCard,
       abilityStrip,

@@ -5,10 +5,12 @@
 
 #include "DatabaseEnv.h"
 #include "Define.h"
+#include "Group.h"
 #include "ObjectGuid.h"
 #include "WorldSession.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -18,6 +20,12 @@ inline std::vector<uint64> fakeDeletes;
 class Player
 {
 public:
+    Group* group = nullptr;
+    WorldSession* session = nullptr;
+
+    Group* GetGroup() const { return group; }
+    WorldSession* GetSession() const { return session; }
+
     static void DeleteFromDB(ObjectGuid guid, uint32 /*accountId*/, bool /*updateRealmChars*/, bool /*deleteFinally*/)
     {
         uint64 const counter = guid.GetCounter();
@@ -35,3 +43,5 @@ public:
         fakeConnectedPlayers.erase(counter);
     }
 };
+
+inline std::map<uint64, Player> fakePlayerObjects;

@@ -11,6 +11,7 @@
 #include "HealerCoverage.h"
 #include "playerbot/HealTargetPolicy.h"
 #include "playerbot/HealReachPolicy.h"
+#include "playerbot/policy/combat/LeaderFightJoinPolicy.h"
 #include "playerbot/HealerManaPolicy.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/BossTacticsMgr.h"
@@ -437,6 +438,19 @@ bool PartyMemberToHeal::Check(Unit* player)
     // A hidden GM is never a spell target (see PartyMemberValue::Check).
     if (player->IsPlayer() && !player->IsVisible())
         return false;
+
+    Group* const group = bot->GetGroup();
+    Player* const master = ai->GetMaster();
+    bool const joinAllowed = ai::LeaderFightJoinAllowed(
+        ai->HasStrategy("stay", ai->GetState()), ai->HasStrategy("passive", ai->GetState()));
+    bool const leaderMasterOrTank = player == master ||
+        (group && group->GetLeaderGUID() == player->GetGUID()) ||
+        (player->IsPlayer() && ai->IsTank(static_cast<Player*>(player)));
+    bool const sameMapAndInstance = player->GetMapId() == bot->GetMapId() &&
+        player->GetInstanceId() == bot->GetInstanceId();
+    bool const inCombat = player->IsInCombat() || ai->IsStateActive(BotState::BOT_STATE_COMBAT);
+    maxDist = ai::HealTargetPickRange(maxDist, sPlayerbotAIConfig.reactDistance, sameMapAndInstance,
+        leaderMasterOrTank, inCombat, joinAllowed);
 
     if (sServerFacade.GetDistance2d(bot, player) > maxDist)
         return false;

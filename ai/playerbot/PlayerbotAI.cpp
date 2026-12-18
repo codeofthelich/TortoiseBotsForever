@@ -2651,6 +2651,29 @@ void PlayerbotAI::OnDeath()
         }
         deathHandled_ = true;
 
+        // A death inside a dungeon or raid gets the open-world [W1] line's facts plus the killer and the tank's
+        // health: the server log is the only death record inside an instance (#1288).
+        Map* const deadMap = bot->GetMap();
+        if (deadMap && (deadMap->IsDungeon() || deadMap->IsRaid()) && !bot->InBattleground())
+        {
+            std::string killer = lastKiller_.isEnvironment ? "Environment" : lastKiller_.name;
+            if (killer.empty()) killer = "none";
+            uint32 const killerEntry = lastKiller_.isEnvironment ? 0 : lastKiller_.entry;
+            Player* tank = nullptr;
+            if (Group* group = bot->GetGroup())
+                for (Player* member : LiveGroupMembers(group))
+                {
+                    if (!member || member == bot || !member->IsAlive() || member->GetMap() != deadMap) continue;
+                    if (IsTank(member)) { tank = member; break; }
+                }
+            if (tank)
+                sLog.outString("[W1] death bot=%s level=%u map=%u killer=%s killer_entry=%u tank_hp=%.0f%%",
+                    bot->GetName().c_str(), bot->GetLevel(), deadMap->GetId(), killer.c_str(), killerEntry, tank->GetHealthPct());
+            else
+                sLog.outString("[W1] death bot=%s level=%u map=%u killer=%s killer_entry=%u tank_hp=none",
+                    bot->GetName().c_str(), bot->GetLevel(), deadMap->GetId(), killer.c_str(), killerEntry);
+        }
+
         // Counted here because lastKiller_ is still set: it is cleared at the end of this block.
         {
             bool const counted = !HasActivePlayerMaster() && !bot->InBattleground();
@@ -4451,7 +4474,8 @@ void PlayerbotAI::UpdatePortalFollow(Player* master, Group* group)
         {
             m_portalFollowMoveMs = nowMs;
             MovementAction::LaunchLandWalk(bot, WorldPosition(portal->GetMapId(),
-                portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ()));
+                portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ()),
+                false, nullptr, "portal follow");
         }
         return;
     }
@@ -4669,7 +4693,8 @@ void PlayerbotAI::UpdatePartyFlight(Player* master, Group* group)
                         m_partyFlightMoveMs = nowMs;
                         // The flight-master walk, checked like the portal walk
                         // above: no navmesh path means hold, not a shortcut.
-                        MovementAction::LaunchLandWalk(bot, WorldPosition(fromMapId, destX, destY, destZ));
+                        MovementAction::LaunchLandWalk(bot, WorldPosition(fromMapId, destX, destY, destZ),
+                            false, nullptr, "party flight");
                     }
                     return;
                 }

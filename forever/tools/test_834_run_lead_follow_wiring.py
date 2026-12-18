@@ -114,11 +114,11 @@ class RunLeadFollow(unittest.TestCase):
         self.assertIn("if (!runLeadHeld && group", update)
 
     def test_no_master_move_for_the_run_party(self):
-        # The catch-up teleport: the run's gate sits before every reason and before TeleportTo(master...), and it
+        # The catch-up teleport: the run's gate sits before every reason and before the landing teleport, and it
         # covers every member, not only the lead (a commander outside the instance pulls nobody out).
         think = func(MANAGER, "void BotMgr::Think(")
         gate = think.index("MasterMoveAllowed(")
-        teleport = think.index("TeleportTo(master->GetWorldLocation())")
+        teleport = think.index("me->TeleportTo(landing)")
         self.assertIn("BotLedRunLead(me)", think[gate - 200:gate + 200])
         self.assertIn("MasterMoveAllowed(!runLead.IsEmpty())", think)
         self.assertLess(gate, teleport)

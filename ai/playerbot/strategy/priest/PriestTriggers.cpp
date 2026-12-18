@@ -270,7 +270,7 @@ bool PriestWandBlocksCastTrigger::IsActive()
     // A healer stops its wand as soon as the wand is no longer allowed
     // (HealerMayWand): somebody needs a heal, or the mob left the party.
     // The heal probes above only see heals below "medium health" or a
-    // missing Renew, and a wand renews the GCD that every heal row needs.
+    // missing Renew; the auto-repeat would otherwise keep shooting.
     state.healerMustStop = healerSpec && !HealerWandAllowed(ai, target);
     return ShouldStopWandToCast(state);
 }
@@ -278,7 +278,7 @@ bool PriestWandBlocksCastTrigger::IsActive()
 bool PriestHealerWandNotAllowedTrigger::IsActive()
 {
     Spell* autoRepeat = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
-    if (!autoRepeat || !autoRepeat->m_spellInfo || autoRepeat->m_spellInfo->GetCategory() != WAND_SHOOT_CATEGORY)
+    if (!autoRepeat || !autoRepeat->m_spellInfo || autoRepeat->m_spellInfo->Id != WAND_SHOOT_SPELL_ID)
         return false;
     if (!IsGroupedHealer(ai))
         return false;

@@ -21,6 +21,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "TbBotMgr.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbHostAltBots.h"
@@ -405,7 +406,8 @@ bool HandleHire(Player* player, std::string_view tail)
         std::vector<uint8> pool;
         for (uint32 race = 1; race <= 11; ++race)
             if (Player::TeamForRace(static_cast<uint8>(race)) == player->GetTeam() &&
-                sObjectMgr->GetPlayerInfo(race, selection.classId))
+                sObjectMgr->GetPlayerInfo(race, selection.classId) &&
+                TortoiseBots::world::IsForeverPair(static_cast<uint8>(race), selection.classId))
                 pool.push_back(static_cast<uint8>(race));
         if (pool.empty())
         {

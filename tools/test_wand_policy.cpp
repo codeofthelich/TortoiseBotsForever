@@ -1,7 +1,9 @@
-// Standalone regression test for "a caster with mana casts instead of
-// wanding" (mage, priest, warlock): stop a running wand while a wanted
-// nuke or heal is held back by the GCD each Turtle wand shot renews,
-// keep it when the spell is blocked for any other reason.
+// Standalone regression test for the wand rules (mage, priest, warlock):
+// ForeverCore wand shots (Shoot 5019) are auto-repeat casts created with
+// TRIGGERED_IGNORE_GCD: they place no GCD and any other cast interrupts the
+// wand, so a castable or GCD-only spell never asks for a wand stop. Only
+// the healer gate can stop a running wand. Also covers the wand-mana
+// threshold and the solo finish-with-wand rule.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_wand_policy.cpp -o /tmp/test_wand_policy
@@ -27,54 +29,40 @@ int main()
 {
     using P = WandSpellProbe;
 
-    // Wand Shoot (5019) category in Turtle spell data.
-    CHECK(WAND_SHOOT_CATEGORY == 351);
+    // Wand Shoot spell id on ForeverCore (ClassicAutoShot::WandShootSpellId).
+    CHECK(WAND_SHOOT_SPELL_ID == 5019);
 
-    // Live case: wanding at full mana, the nuke refused only by the
-    // wand's GCD -> stop the wand.
-    CHECK(ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false}));
-    CHECK(ShouldStopWandToCast(WandState{true, P::Castable, false, false}));
+    // ClassicAutoShot wind-up gate: the core refuses a Shoot (5019) probe with
+    // DONT_REPORT until the repeat runs behind 500 ms of standing still, and
+    // prepare queues the repeat anyway. Accept only DONT_REPORT for Shoot with
+    // a usable wand and the auto-repeat attribute; every other answer blocks.
+    CHECK(WandShootStartAccepted(5019, true, true, true));
+    CHECK(!WandShootStartAccepted(5019, false, true, true));   // no/broken wand
+    CHECK(!WandShootStartAccepted(5019, true, false, true));   // not auto-repeat
+    CHECK(!WandShootStartAccepted(5019, true, true, false));   // NOT_READY, IMMUNE...
+    CHECK(!WandShootStartAccepted(75, true, true, true));      // not wand Shoot
+    CHECK(!WandShootStartAccepted(5018, true, true, true));
+    CHECK(!WandShootStartAccepted(0, true, true, true));
 
-    // Out of mana (or no nuke known): the wand is the right tool.
+    // ForeverCore: a castable or GCD-only spell does NOT require stopping
+    // the wand first (the spell interrupts the wand itself, and wand shots
+    // place no GCD). A blocked spell does not stop it either; no wand, no stop.
+    CHECK(!ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false}));
+    CHECK(!ShouldStopWandToCast(WandState{true, P::Castable, false, false}));
     CHECK(!ShouldStopWandToCast(WandState{true, P::Blocked, false, false}));
-
-    // Not wanding: nothing to stop.
     CHECK(!ShouldStopWandToCast(WandState{false, P::Castable, false, false}));
     CHECK(!ShouldStopWandToCast(WandState{false, P::GlobalCooldownOnly, false, false}));
-
     // Raid "has aggro -> shoot" wands on purpose: leave it alone.
     CHECK(!ShouldStopWandToCast(WandState{true, P::Castable, true, false}));
     CHECK(!ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, true, false}));
-
-    // Below the "no mana" line the existing "no mana -> shoot" row wands on
-    // purpose; stopping there would only ping-pong with it.
+    // Below the wand-mana threshold the wand row owns the fight.
     CHECK(!ShouldStopWandToCast(WandState{true, P::Castable, false, true}));
     CHECK(!ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, true}));
-
-    // Near the tank's threat the "threat" multiplier vetoes the nukes and
-    // they fall back to the wand: keep it (live: Uldaman run 4 mage, stop
-    // wand -> "shoot" again two seconds later at 85-100% mana).
+    // Threat veto, wanted heal or not: still no probe-driven stop.
     CHECK(!ShouldStopWandToCast(WandState{true, P::Castable, false, false, P::Blocked, true}));
-    CHECK(!ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false, P::Blocked, true}));
-    // A wanted heal is never threat-gated: it still stops the wand.
-    CHECK(ShouldStopWandToCast(WandState{true, P::Blocked, false, false, P::GlobalCooldownOnly, true}));
-    CHECK(ShouldStopWandToCast(WandState{true, P::Castable, false, false, P::Castable, true}));
-    // Warlock (Shadow Bolt) and priest nukes under the same veto: keep it.
-    CHECK(!ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false, P::Blocked, true}));
-    // Veto off: back to the GCD rule.
-    CHECK(ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false, P::Blocked, false}));
-
-    // Priest heals: a wanted heal held back only by the wand's GCD stops
-    // the wand, even with no nuke wanted (holy/discipline without offdps)
-    // and below the "no mana" line (heal rows outrank that wand row).
-    CHECK(ShouldStopWandToCast(WandState{true, P::Blocked, false, false, P::GlobalCooldownOnly}));
-    CHECK(ShouldStopWandToCast(WandState{true, P::Blocked, false, false, P::Castable}));
-    CHECK(ShouldStopWandToCast(WandState{true, P::Blocked, false, true, P::GlobalCooldownOnly}));
-    // No heal wanted or none affordable: back to the nuke rule.
-    CHECK(!ShouldStopWandToCast(WandState{true, P::Blocked, false, false, P::Blocked}));
-    CHECK(ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false, P::Blocked}));
-    // Not wanding: nothing to stop for a heal either.
-    CHECK(!ShouldStopWandToCast(WandState{false, P::Blocked, false, false, P::Castable}));
+    CHECK(!ShouldStopWandToCast(WandState{true, P::Blocked, false, false, P::GlobalCooldownOnly, true}));
+    CHECK(!ShouldStopWandToCast(WandState{true, P::Blocked, false, false, P::Castable}));
+    CHECK(!ShouldStopWandToCast(WandState{true, P::GlobalCooldownOnly, false, false, P::Blocked}));
 
     // Probe combination: the better outcome wins (Frostbolt not known at
     // level 1-3, Fireball is; Mind Flay is a talent, Smite is not).
@@ -108,6 +96,8 @@ int main()
     // A heal out of line of sight does not stop the wand either.
     CHECK(!ShouldStopWandToCast(WandState{true, P::Blocked, false, false,
         ClassifyWandSpellProbe(false, true, B{false, false, false, true})}));
+    // A probe that is castable outright still never stops the wand.
+    CHECK(!ShouldStopWandToCast(WandState{true, P::Castable, false, false, P::Castable}));
 
     // Healer wand gate (HealerMayWand). Not a grouped healer: never held back.
     {
@@ -186,22 +176,14 @@ int main()
         CHECK(!ShouldStopWandToCast(d));
     }
 
-    // Wait after the stop: the later of the ranged timer (= the last
-    // shot's GCD) and the bot's own last cast's GCD, plus the react delay.
-    CHECK(WandStopWaitMs(1200, 0, 100) == 1300);
-    CHECK(WandStopWaitMs(0, 0, 100) == 100);
-    CHECK(WandStopWaitMs(700, 0, 100) == 800);
-    // An instant cast's GCD outlasts the ranged timer: wait for the GCD
-    // (Zul'Farrak: the old ranged-timer wait left Frostbolt "not ready"
-    // and Shoot came back within 1 s in ~70% of stops).
-    CHECK(WandStopWaitMs(300, 1500, 100) == 1600);
-    CHECK(WandStopWaitMs(1500, 300, 100) == 1600);
-    // A slowed caster's ranged timer runs past the unmodified swing; the
-    // shot's GCD does too, so no swing cap (the old rule waited 1800+100).
-    CHECK(WandStopWaitMs(3600, 0, 100) == 3700);
+    // Wait after the stop: the bot's own spell GCD (if any) plus the react
+    // delay; the wand's ranged swing timer never holds a cast on ForeverCore.
+    CHECK(WandStopWaitMs(0, 100) == 100);
+    CHECK(WandStopWaitMs(1500, 100) == 1600);
+    CHECK(WandStopWaitMs(700, 250) == 950);
     // Garbage input never sleeps the bot for long.
-    CHECK(WandStopWaitMs(0xFFFFFFF0u, 0, 100) == WAND_STOP_MAX_WAIT_MS + 100);
-    CHECK(WandStopWaitMs(0, 90000, 0) == WAND_STOP_MAX_WAIT_MS);
+    CHECK(WandStopWaitMs(0xFFFFFFF0u, 100) == WAND_STOP_MAX_WAIT_MS + 100);
+    CHECK(WandStopWaitMs(90000, 0) == WAND_STOP_MAX_WAIT_MS);
 
     // What is left of a GCD, wrap-safe.
     CHECK(CooldownRemainingMs(1000, 1500, 1000) == 1500);
@@ -242,16 +224,15 @@ int main()
     CHECK(!ImmuneRowOwnsWand(true, false, false)); // fire filler immune, Frostbolt castable
     CHECK(ImmuneRowOwnsWand(true, true, false));   // filler and Frostbolt immune
     CHECK(!ImmuneRowOwnsWand(false, true, true));  // nothing immune
-    // The stop leaves that wand alone even when a cheaper probe is only
-    // GCD-blocked (arcane/fire mage between Frostbolt's and its filler's
-    // cost), so it does not ping-pong; a wanted heal still stops it.
+    // On ForeverCore the mana-short/immune/probe flags never stop a wand;
+    // only the healer gate does, even with those flags set.
     {
         WandState s{true, P::GlobalCooldownOnly, false, false};
-        CHECK(ShouldStopWandToCast(s));
+        CHECK(!ShouldStopWandToCast(s));
         s.manaShortRowActive = true;
         CHECK(!ShouldStopWandToCast(s));
         s.bestHeal = P::GlobalCooldownOnly;
-        CHECK(ShouldStopWandToCast(s));
+        CHECK(!ShouldStopWandToCast(s));
         WandState c{true, P::Castable, false, false};
         c.manaShortRowActive = true;
         CHECK(!ShouldStopWandToCast(c));
@@ -261,6 +242,58 @@ int main()
         CHECK(ShouldStopWandToCast(h));
         CHECK(!WandState{}.manaShortRowActive);
     }
+
+    // Wand-mana threshold: DPS uses AiPlayerbot.LowMana, healers their own
+    // reserve; a bot without a mana pool, at the threshold, or with a zero
+    // threshold never enters wand-only damage.
+    CHECK(WandLowMana(true, 14, false, 15, 25));
+    CHECK(WandLowMana(true, 0, false, 15, 25));
+    CHECK(!WandLowMana(true, 15, false, 15, 25));
+    CHECK(!WandLowMana(true, 40, false, 15, 25));
+    CHECK(!WandLowMana(false, 0, false, 15, 25));
+    CHECK(!WandLowMana(true, 14, false, 0, 25));
+    CHECK(WandLowMana(true, 19, true, 15, 25));
+    CHECK(WandLowMana(true, 24, true, 15, 25));
+    CHECK(!WandLowMana(true, 25, true, 15, 25));
+    CHECK(!WandLowMana(true, 20, true, 15, 15));
+    CHECK(!WandLowMana(false, 0, true, 15, 25));
+    // Solo finish with the wand: target dies within the swing budget
+    // (default 3 wand hits); group play, dead target and no wand do not.
+    CHECK(FinishWithWand(true, 100, 40));
+    CHECK(FinishWithWand(true, 120, 40));
+    CHECK(!FinishWithWand(true, 121, 40));
+    CHECK(!FinishWithWand(false, 50, 40));
+    CHECK(!FinishWithWand(true, 0, 40));
+    CHECK(!FinishWithWand(true, 50, 0));
+    CHECK(!FinishWithWand(true, 50, 40, 0));
+    CHECK(FinishWithWand(true, 40, 40, 1));
+    CHECK(!FinishWithWand(true, 41, 40, 1));
+    // Wand availability for the damage rule is stable state (usable wand,
+    // live target, LOS, reach); the transient GCD/cast probe is not an input.
+    CHECK(WandCanShoot(true, true, true, true));
+    CHECK(!WandCanShoot(false, true, true, true));
+    CHECK(!WandCanShoot(true, false, true, true));
+    CHECK(!WandCanShoot(true, true, false, true));
+    CHECK(!WandCanShoot(true, true, true, false));
+    // Wand auto-repeat is started only while it is not already running, so a
+    // cast that interrupted it makes the next tick re-issue Shoot.
+    CHECK(WandShouldStartShoot(true, true, false));
+    CHECK(!WandShouldStartShoot(true, true, true));
+    CHECK(!WandShouldStartShoot(false, true, false));
+    CHECK(!WandShouldStartShoot(true, false, false));
+    // Only mana-costing damage spells yield to the wand: heals, shields,
+    // buffs and crowd control stay at their priority, and either wand rule
+    // is enough - but only while the wand can actually shoot.
+    CHECK(WandSuppressesNuke(true, false, true, true));
+    CHECK(WandSuppressesNuke(false, true, true, true));
+    CHECK(WandSuppressesNuke(true, true, true, true));
+    CHECK(!WandSuppressesNuke(true, true, false, true));
+    CHECK(!WandSuppressesNuke(false, false, true, true));
+    // Wand cannot shoot (no usable wand, live target, LOS or reach): fall back to the nuke.
+    CHECK(!WandSuppressesNuke(true, false, true, false));
+    CHECK(!WandSuppressesNuke(false, true, true, false));
+    CHECK(!WandSuppressesNuke(true, true, true, false));
+    CHECK(!WandSuppressesNuke(false, false, false, false));
     // A grouped healer's wand sleeps one react delay, not swing + GCD.
     CHECK(ShootSleepMs(true, true, 3000, 100) == 100);
     CHECK(ShootSleepMs(true, false, 3000, 100) == 3000);
