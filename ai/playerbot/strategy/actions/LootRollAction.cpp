@@ -8,6 +8,7 @@
 #include "../../policy/loot/LootHistoryPolicy.h"
 #include "../../policy/loot/LootRollPolicy.h"
 #include "../../policy/loot/LootSpecPriorityPolicy.h"
+#include "../../policy/loot/LootRollNeedFitPolicy.h"
 #include "../../policy/world/PoolRegistryPolicy.h"
 #include "AccountMgr.h"
 #include "Config.h"
@@ -476,6 +477,28 @@ BotRollVote RollAction::CalculateRollVote(ItemQualifier& itemQualifier, BotRollV
         needVote = ROLL_GREED;
     }
 
+    // Issue #1284: NEED only gear this class/role/spec actually uses well.
+    // A healer must not NEED a strength two-hander made for warriors; the
+    // item's primary stat family is checked against the spec's stat family
+    // (pure policy in LootRollNeedFitPolicy.h), and a mismatch steps down to
+    // GREED. An explicit FORCE_NEED order still wins.
+    bool roleMismatch = false;
+    if (usage != ItemUsage::ITEM_USAGE_FORCE_NEED && needVote == ROLL_NEED &&
+        itemProto && (itemProto->GetClass() == ITEM_CLASS_ARMOR ||
+                      itemProto->GetClass() == ITEM_CLASS_WEAPON))
+    {
+        ai::ItemStatSummary const itemStats = SummarizeItemStats(itemProto);
+        ai::ItemStatFamily const itemFamily = ai::DeriveItemStatFamily(itemStats);
+        ai::ItemStatFamily botFamily = sRandomItemMgr.GetSpecStatFamily(specId);
+        if (botFamily == ai::ItemStatFamily::None)
+            botFamily = ai::GetFallbackClassStatFamily(bot->GetClass());
+        if (!ai::LootRollNeedFitsRole(itemFamily, botFamily, bot->GetClass()))
+        {
+            needVote = ROLL_GREED;
+            roleMismatch = true;
+        }
+    }
+
     // Donor-parity vote gates (mod-playerbots LootRollAction::Execute,
     // CanBotUseToken, RollUniqueCheck; E08). All three apply only to the
     // plain auto vote: an explicit FORCE_NEED / FORCE_GREED from the
@@ -552,9 +575,10 @@ BotRollVote RollAction::CalculateRollVote(ItemQualifier& itemQualifier, BotRollV
 
     std::string reason = "because it can not be looted.";
     if (canLoot)
-        reason = futureUpgrade && itemQualifier.GetTemplate() ?
-            "as a future upgrade (requires level " + std::to_string(tbhost::GetItemRequiredLevel(itemQualifier.GetTemplate())) + ")." :
-            ItemUsageValue::ReasonForNeed(usage, itemQualifier, 1, bot);
+        reason = roleMismatch ? "because it does not fit the bot's class, role and spec stats." :
+            futureUpgrade && itemQualifier.GetTemplate() ?
+                "as a future upgrade (requires level " + std::to_string(tbhost::GetItemRequiredLevel(itemQualifier.GetTemplate())) + ")." :
+                ItemUsageValue::ReasonForNeed(usage, itemQualifier, 1, bot);
 
     if (AI_VALUE2(bool, "manual bool", "roll feedback"))
     {

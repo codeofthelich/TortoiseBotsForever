@@ -34,6 +34,15 @@ int main()
     CHECK(!ai::GatherSweepBlockedByInstance(false, true));
     CHECK(!ai::GatherSweepBlockedByInstance(false, false));
 
+    // Out-of-combat field errands (gather, fish, idle wander, rpg) of a
+    // grouped bot under a real player stop inside an instance; combat and the
+    // open world are unchanged.
+    CHECK(ai::CompanionFieldErrandBlockedByInstance(true, true, true, false));
+    CHECK(!ai::CompanionFieldErrandBlockedByInstance(true, true, true, true));
+    CHECK(!ai::CompanionFieldErrandBlockedByInstance(true, true, false, false));
+    CHECK(!ai::CompanionFieldErrandBlockedByInstance(true, false, true, false));
+    CHECK(!ai::CompanionFieldErrandBlockedByInstance(false, true, true, false));
+
     std::cout << "travel instance policy: OK\n";
     return 0;
 }

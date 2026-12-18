@@ -282,11 +282,13 @@ The default ceiling is what a spawned bot of that level gets (rare at most); `il
 .tb gear <bot|party [leader]> upgrade
 .tb gear <bot|party [leader]> set [<spec>] [level=<n>] [quality=<word>]
 .tb gear audit [level]
+.tb gear audit online
 ```
 
 - `upgrade` runs the bot's own equip-upgrades pass and reports the slots it changed. It needs a logged-in host bot with a running engine and no combat. When it equips nothing it says why: no bag item scores as an upgrade for the bot's current spec, or the slot, the bags, the gear cap or the source rule held a candidate back.
 - `set` builds a fresh gear set for the level and quality (default: the bot's level and the level's quality cap). The spec word is optional; without one the bot's current spec is used. It also accepts your own character as the target. A worn piece the set replaces goes to the bot's bags, or to its own mailbox when the bags are full (the mail keeps 30 days); a displaced off hand is kept the same way, and only a masterless pool bot's piece is cleared. The pass remembers that the bot was last geared from the pool, and repeating the same command leaves the worn pieces, shirts and tabards alone.
 - `audit` reports the generated gear index for the level (defaults: 10, 30 and 60).
+- `audit online` (aliases `bots`, `pool`) is read-only: one record per level band (1-9, 10-19, ..., 50-59, 60) for online free pool bots, with `count`, average equipped item level (`avg_ilvl`), the same average leaving PvP items out (`avg_ilvl_nopvp`) and the average empty gear slots (`empty_slots`). PvP uses the gear index's own classification (`TbGearSourceTier`).
 
 Every gear pass (`.tb gear set`, `.bot autogear`, a hire's provisioning) remembers the mode it used: a contracted hire kit at its tier, or the pool under an item-level cap. An explicit `.tb spec`, `.tb talents`, `.bot role <spec>` or `.bot talents` change refits that mode, so a hire respeced away from protection and back comes back in the protection kit with its unique rings and shield, not in a fresh pool draw. A bot with no such record keeps the old behaviour: a random-pool bot re-scores its gear, and every other bot keeps what it wears.
 
