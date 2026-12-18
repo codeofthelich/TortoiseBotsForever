@@ -63,6 +63,7 @@ class CollisionSlotWiringTest(unittest.TestCase):
         self.assertIn("FormationStationHoldsSlot(station, formation->GetSerial(),", COLLISION_VALUE)
         self.assertIn("CollisionUnstackAllowed(stationHoldsSlot, partyOrLeader)", COLLISION_VALUE)
         self.assertIn("group->IsMember(other->GetGUID())", COLLISION_VALUE)
+        self.assertIn("ownerGuid == bot->GetGUID() || (group && group->IsMember(ownerGuid))", COLLISION_VALUE)
         self.assertIn("followTarget->GetGUID() == other->GetGUID()", COLLISION_VALUE)
         self.assertIn('"collision", "self target"', MOVEMENT)
 

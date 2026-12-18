@@ -44,7 +44,12 @@ bool CollisionValue::Calculate()
         if (!bot->CanSeeOrDetect(other))
             continue;
 
-        bool const partyOrLeader = (group && group->IsMember(other->GetGUID())) ||
+        // A pet or guardian of the bot or of a party member counts as the party (#1286:
+        // a hunter's own pet stood inside her settled slot and looped collision/station).
+        ObjectGuid const ownerGuid = other->GetCharmerOrOwnerGUID();
+        bool const partyPet = !ownerGuid.IsEmpty() &&
+            (ownerGuid == bot->GetGUID() || (group && group->IsMember(ownerGuid)));
+        bool const partyOrLeader = partyPet || (group && group->IsMember(other->GetGUID())) ||
             (followTarget && followTarget->GetGUID() == other->GetGUID());
         if (!CollisionUnstackAllowed(stationHoldsSlot, partyOrLeader))
             continue;
