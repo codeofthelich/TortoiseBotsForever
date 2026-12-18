@@ -1,6 +1,7 @@
 #include "TbDashboard.h"
 #include "TbBotMgr.h"
 #include "dash/TbDashEndpoint.h"
+#include "dash/TbDashboardAppearancePure.h"
 #include "dash/TbDashboardStatePure.h"
 #include "host/TbBehaviourStats.h"
 #include "host/TbDashboardAutostartPure.h"
@@ -72,9 +73,10 @@ namespace
 namespace pool = TortoiseBots::pool;
 namespace talents = TortoiseBots::talents;
 namespace world = TortoiseBots::world;
+namespace dashlook = TortoiseBots::dashboard_appearance;
 
 // The dashboard's model.ProtocolVersion this sender writes.
-constexpr int ProtocolVersion = 12;
+constexpr int ProtocolVersion = 13;
 // Bots per BOT_BATCH datagram: keeps one datagram well under the 64 KB UDP limit.
 constexpr size_t BotsPerBatch = 40;
 
@@ -126,6 +128,16 @@ struct Sender
     std::unordered_map<ObjectGuid, BrainInfo> brains;   // refreshed with BOT_STATS, read by every roster row
     struct ActionFailure { uint32 firstMs = 0, lastReportMs = 0, count = 0; bool reported = false; };
     std::unordered_map<std::string, ActionFailure> actionFailures;   // "guid|action" -> the current 2 s window
+    // The look last reported for each character, so a BOT_APPEARANCE datagram
+    // goes out only when it changes (or after the refresh interval).
+    struct Appearance
+    {
+        uint8 race = 0, gender = 0, classId = 0;
+        std::vector<dashlook::Choice> choices;
+        uint32 sentMs = 0;
+    };
+    std::unordered_map<ObjectGuid, Appearance> appearances;
+    uint32 clockMs = 0;   // world milliseconds, ages the appearance entries
 };
 
 // A bot whose position has not changed for this long while its master is far (same map) is reported STUCK, at most once per StuckRepeatSecs.
@@ -1182,6 +1194,79 @@ void UpdateFights(std::vector<Player*> const& bots, uint64 seq, time_t now)
     }
 }
 
+// The saved look of the characters whose customizations or race/gender/class
+// changed, or that have not been reported for a while. The choices live on the
+// Player object, which is the live truth (a change is there before any save),
+// so the sender reads no database and costs one small datagram per changed
+// character instead of a copy of every choice in every 2 s roster.
+void SendAppearances(std::vector<Player*> const& bots, std::vector<Player*> const& players, uint64 seq, time_t now)
+{
+    Sender& s = Get();
+    std::ostringstream ss;
+    size_t inBatch = 0;
+    bool open = false;
+    auto flush = [&]()
+    {
+        if (!open)
+            return;
+        ss << "]}";
+        Send(ss.str());
+        ss.str("");
+        ss.clear();
+        open = false;
+        inBatch = 0;
+    };
+    auto emit = [&](Player* character)
+    {
+        ObjectGuid const guid = character->GetGUID();
+        std::vector<dashlook::Choice> choices;
+        choices.reserve(character->m_playerData->Customizations.size());
+        for (UF::ChrCustomizationChoice const& choice : character->m_playerData->Customizations)
+            choices.emplace_back(choice.ChrCustomizationOptionID, choice.ChrCustomizationChoiceID);
+        // The DB query path orders by option id; sorting keeps the comparison
+        // stable if the field order ever changes.
+        std::sort(choices.begin(), choices.end());
+
+        Sender::Appearance& cached = s.appearances[guid];
+        uint8 const race = character->GetRace();
+        uint8 const gender = uint8(character->GetNativeGender());
+        uint8 const classId = uint8(character->GetClass());
+        bool const changed = cached.race != race || cached.gender != gender || cached.classId != classId ||
+            !dashlook::SameChoices(cached.choices, choices);
+        if (!dashlook::Due(changed, s.clockMs, cached.sentMs))
+            return;
+
+        if (!open)
+        {
+            ss << "{\"v\":" << ProtocolVersion << ",\"session\":" << s.session << ",\"seq\":" << seq << ",\"ts\":" << now
+               << ",\"type\":\"BOT_APPEARANCE\",\"bots\":[";
+            open = true;
+        }
+        ss << (inBatch ? "," : "") << "{\"guid\":" << guid.GetCounter() << ",\"race\":" << uint32(race) << ",\"gender\":"
+           << uint32(gender) << ",\"class\":" << uint32(classId) << ",\"customizations\":[";
+        bool firstChoice = true;
+        for (auto const& [option, choice] : choices)
+        {
+            ss << (firstChoice ? "" : ",") << "{\"optionId\":" << option << ",\"choiceId\":" << choice << "}";
+            firstChoice = false;
+        }
+        ss << "]}";
+
+        cached.race = race;
+        cached.gender = gender;
+        cached.classId = classId;
+        cached.choices = std::move(choices);
+        cached.sentMs = s.clockMs;
+        if (++inBatch >= 64 || std::streamoff(ss.tellp()) >= 48 * 1024)
+            flush();
+    };
+    for (Player* bot : bots)
+        emit(bot);
+    for (Player* player : players)
+        emit(player);
+    flush();
+}
+
 void SendCycle()
 {
     Sender& s = Get();
@@ -1332,6 +1417,7 @@ void SendCycle()
         Send(ss.str());
     }
 
+    SendAppearances(bots, players, seq, now);
     SendDungeonMobs(bots, seq, now);
     SendRaids(bots, seq, now);
     UpdateFights(bots, seq, now);
@@ -1431,6 +1517,7 @@ void Update(uint32 diff)
         return;
     s.serverInfoSinceMs += diff;
     s.tickWindow.Add(diff);
+    s.clockMs += diff;
     s.sinceMs += diff;
     if (s.sinceMs < s.intervalMs)
         return;

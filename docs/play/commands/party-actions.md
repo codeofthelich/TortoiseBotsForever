@@ -19,7 +19,7 @@ You do not micromanage abilities: you give an order and the bots carry it out wi
 | :--- | :--- | :--- |
 | `.bot <verb> <bot>` chat | a player who owns, masters or commands the bot, or leads its party as a real player | `follow`, `stay`, `attack`, `flee`, `guard`, `free`, `interrupt`, plus the scope-wide `pullback`, `repair`, `sell`, `rest`, `formation`, `strategy`, `use` and `trade` |
 | `.bot action <intent>` chat and the addon buttons (`action <intent>` over the addon channel) | the same players | TB's party orders: the combat and upkeep buttons of the TortoiseBotsForeverManager party and actions panels, and the same intents typed in chat |
-| `.tb cmd ...`, `.tb order ...`, `.tb cc ...`, `.tb strategy ...` | GameMaster (chat or console) | every party order, crowd control, strategies, object tasks |
+| `.tb cmd ...`, `.tb cc ...`, `.tb strategy ...` | GameMaster (chat or console) | every party order, crowd control, strategies, object tasks (`.tb order` is also available to players for their own party or bots they master/command) |
 
 A bot inside a running dungeon run refuses every `.bot` order, GameMasters included; use `.tb run pause` first.
 
@@ -92,7 +92,7 @@ The party and actions panels send `action <intent>` to the server over the addon
 | `cc clear [bot]` | Clears a bot's crowd-control mark. |
 | `aoe [on\|off\|status]` | The area-spell toggle (`off` sets the "no aoe" veto). A bare word flips it. |
 | `loot [on\|off\|status]` | The corpse-looting toggle. A bare word flips it. |
-| `auto cc [on\|off\|status]` | The smart auto-CC toggle (off by default). A bare word flips it. |
+| `auto cc [on\|off\|status]` | The smart auto-CC toggle: on by default for a bot owned by a real player in a party (open world and 5-man dungeons; raids, battlegrounds and a guided dungeon run keep their own rules). A bare word flips it; an explicit off is remembered, saved with the bot's strategies, and wins over the default. |
 | `sap [on\|off] [bot]` | A rogue's pre-pull Sap toggle (on by default; `off` sets "no sap"). Rogue bots only. |
 | `corpse run` | Sends the dead scoped bots' spirits back to their corpses. |
 | `release` | Releases dead bots' spirits. |
@@ -106,6 +106,8 @@ The party and actions panels send `action <intent>` to the server over the addon
 | `raid status` | One ACK line per scoped bot: the raid work it runs (`boss tactics`, `raid reactions`, `raid consumables`, `resist gear`), else `instance map N, no raid strategy` or `outdoor`. Read-only. |
 | `raid tankface` | The tank the boss is attacking steps one pull straight away from the raid's centre, so the boss's front turns off the raid. One ACK with the acting bots. |
 | `raid douse` | A bot standing within 5 yards of a rune uses the Eternal (then Aqual) Quintessence from its bags on it. One ACK with the acting bots. |
+
+`follow`, `come` and the other movement orders act at once, also on a bot that is eating, drinking or waiting out a pause: `follow` and `come` stand a seated bot up (its meal ends), `stay` and `hold` let a meal go on.
 
 The scope is your selected bot when it is a live bot you may order, otherwise the bots of your party you may order, or, when you are ungrouped, the bots you master. Refusals come back as `TBM:ACTION_ERR|<intent>|<code>|<message>`; success as `TBM:ACTION_ACK|<intent>|<scope>|<count>|<detail>`.
 
@@ -155,6 +157,7 @@ The other codes (`no-bots`, `not-allowed`, `in-run`, `requester`, `disabled`, `c
 - `clear` resets the bot's own crowd-control mark; with a mark and a unit it also removes that icon while it still sits on that unit.
 - The `family` word pins the spell family (`polymorph`, `seduce`, `fear` and so on); without it the bot keeps its usual choice.
 - `allow`/`deny`/`list` store per-class permissions for the bot.
+- With `auto cc` on (the default for a real player's party in the open world and 5-man dungeons), each bot takes a loose add on its own: an unmarked enemy in a group fight that hits any non-tank group member or that member's pet, that the tank is not attacking or targeting, that is above 80% health (a mob the damage dealers are already killing is not crowd-controlled), that has no periodic damage, that is not the last enemy, and that no crowd control holds yet. Another member targeting or hitting the add does not block it: once the crowd control lands the damage dealers leave that mob and go back to the tank's target or the next valid one. The nearest fitting spell is used, one bot holds one mob, and a healer only takes the add when no other party bot (not a healer, not a tank — the tank is holding the pack) has a fitting crowd control that would be cast automatically for that creature. Assigned marks always win; skull and other raid marks are never auto-controlled. Fear, Scare Beast, Turn Undead and Seduction stay on assigned marks, and Sap needs the rogue out of combat, so the automatic pick does not use it. Raids and a guided dungeon run keep their own rules; the addon's **Auto CC** toggle and `.bot action auto cc off` turn it off.
 
 A player assigns a party mark with the addon's `action cc <mark> [bot]`, `.bot cc <mark> [bot]` or `.tb cmd cc <mark> <guid> [bot] [family]` from the commander surface: the bot must be in your party, because the mark is the party's raid icon. Without a named or selected bot the best-suited party bot is picked from the run's crowd-control table, and its family is pinned. A bot with no party refuses `no-party`; there is no mark without a unit.
 
@@ -208,7 +211,7 @@ A GameMaster with a standing binding gives the party-wide versions through `.tb 
 .tb order <bot|party> loot [on|off|status]
 ```
 
-- `aoe`, `autocc` and `sap` are the combat toggles; the values live in memory for the server session.
+- `aoe` and `sap` are the combat toggles; their values live in memory for the server session. `autocc` (auto CC) is saved with the bot's strategies, so an explicit on or off survives a reload and wins over the party default. An explicit off is remembered across server restarts too.
 - `loot` is the corpse-looting toggle through `.tb order`; `.tb cmd loot` is the object-loot task (below), so the toggle word does not work there.
 - The same switches are available per bot in chat as `.bot behavior <bot|party|raid> <aoe|autocc|loot|...> <on|off>`; `raid` resolves every bot in the raid, not only your subgroup.
 

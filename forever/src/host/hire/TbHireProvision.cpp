@@ -6,6 +6,7 @@
 // only asks for the character and Update() finishes the job: confirm the row, write the ledger, charge,
 // log in, provision, group. Every failure on that road undoes the hire and returns the fee.
 #include "host/TbCoreGlue.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
@@ -606,7 +607,8 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
         outcome.message = "Choose a class, race, and gender first.";
         return outcome;
     }
-    if (!sObjectMgr->GetPlayerInfo(selection.race, classId))
+    if (!sObjectMgr->GetPlayerInfo(selection.race, classId) ||
+        !TortoiseBots::world::IsForeverPair(selection.race, classId))
     {
         outcome.status = Status::InvalidChoice;
         outcome.message = "That race cannot be that class.";

@@ -180,9 +180,10 @@ namespace ai
     bool TauntRefusedByGate(PlayerbotAI* ai, Player* bot, Unit* target, const char* spell);
 
     // A generic taunt's cast-time check (TauntHeldTargetPolicy.h): true when `target`'s current victim is a player other
-    // than `bot` that PlayerbotAI::IsTank reads as a tank. Builds the victim facts in call order (TauntHeldInputs) and
-    // answers through TauntStandsDownForTank. Only the class taunt actions call it; TauntRefusedByGate and
-    // the boss-tactics taunts never do, so a planned tank swap still taunts off another tank.
+    // than `bot` that PlayerbotAI::IsTank reads as a tank, or a pet of `bot`, its master or a group member (the party's
+    // off-tank). Builds the victim facts in call order (TauntHeldInputs) and answers through TauntStandsDownForTank.
+    // Only the class taunt actions call it; TauntRefusedByGate and the boss-tactics taunts never do, so a planned tank
+    // swap still taunts off another tank.
     bool TauntTargetHeldByOtherTank(Player* bot, Unit* target);
 
     // An area taunt's cast-time check (AoeTauntPolicy.h): true while 3+ mobs
@@ -398,6 +399,9 @@ namespace ai
         CharmedAllyHoldMultiplier(PlayerbotAI* ai) : Multiplier(ai, "charmed ally hold") {}
         float GetValue(Action* action) override;
     };
+
+    bool CharmedAllyBlocksSpell(PlayerbotAI* ai, uint32 spellId, Unit* target);
+    bool CharmedAllyBlocksAreaSpell(PlayerbotAI* ai, uint32 spellId, float x, float y, float z);
 
     // Once on the kill-first creature, the generic assist/AoE re-pick would swing
     // the bot back to the boss the next tick.

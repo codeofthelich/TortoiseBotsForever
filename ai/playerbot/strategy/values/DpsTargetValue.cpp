@@ -370,6 +370,7 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
                 RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
@@ -411,6 +412,7 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
                 RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
@@ -444,6 +446,7 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
+                FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
                 RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
@@ -517,6 +520,27 @@ namespace
         }
 
         return false;
+    }
+
+    // A same-group member a boss possesses with a damage-break charm (Possess 17244), at or above its break line: the
+    // party's single-target damage target until the charm breaks. The tank keeps the boss's place and a healer stays
+    // off it; only the damage dealers take it.
+    Unit* CharmedAllyDamageBreakTarget(PlayerbotAI* ai, Player* bot)
+    {
+        if (!bot || !bot->GetGroup())
+            return nullptr;
+        for (Player* member : LiveGroupMembers(bot->GetGroup()))
+        {
+            if (!member || member == bot || !member->IsAlive() || !member->IsInWorld() ||
+                member->GetMapId() != bot->GetMapId())
+                continue;
+            if (!AttackersValue::CharmedAllyDamageBreakOpen(member, bot))
+                continue;
+            if (!PossibleAttackTargetsValue::IsValid(member, bot, sPlayerbotAIConfig.sightDistance, false, false))
+                continue;
+            return member;
+        }
+        return nullptr;
     }
 
     Unit* GetGroupTankTarget(PlayerbotAI* ai)
@@ -630,6 +654,8 @@ namespace
             Unit* unit = ai->GetUnit(guid);
             if (!unit || unit->IsPlayer() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
                 continue;
+            if (FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, unit))
+                continue;
             // `.tb ignore`: a listed mob is never chased down, even running - unless it is attacking the party (it attacks -> the bots defend).
             if (TortoiseBots::i13::IsIgnored(bot, guid) && !PossibleAttackTargetsValue::IgnoredMobAttacksParty(unit, bot))
                 continue;
@@ -700,6 +726,10 @@ Unit* DpsTargetValue::Calculate()
     if (Unit* explicitTarget = GetExplicitAttackTarget())
         if (!OrderedOneAtATimeNonPick(ai, bot, explicitTarget) && !RunChaseLetGo(ai, bot, explicitTarget))
             return explicitTarget;
+
+    if (!PlayerbotAI::IsTank(bot) && !PlayerbotAI::IsHeal(bot))
+        if (Unit* charmed = CharmedAllyDamageBreakTarget(ai, bot))
+            return charmed;
 
     // A Four Horsemen mark carrier fights the horseman at its new corner
     // (a raid mark on another corner would walk it back into the mark).
@@ -780,7 +810,8 @@ Unit* DpsTargetValue::Calculate()
         tankTarget = GetGroupTankTarget(ai);
     if (tankTarget)
     {
-        if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
+        if (!ccProbe.IsCcTarget(tankTarget) &&
+            !FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
             !RunnerNotPicked(ai, bot, tankTarget) &&
             !KillWakesPack(ai, bot, tankTarget) &&
@@ -843,7 +874,8 @@ public:
     {
         // Same CC-mark rule as every other picker: a protected mark is
         // skipped, a free one is a normal enemy. A held entry is nobody's pick: the hold_kill blocker is the kill.
-        if (IsCcTarget(attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker))
+        if (IsCcTarget(attacker) || FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, attacker) ||
+            HeldDpsTarget(ai, ai->GetBot(), attacker))
             return;
         if (!result || result->GetHealth() < attacker->GetHealth())
             result = attacker;

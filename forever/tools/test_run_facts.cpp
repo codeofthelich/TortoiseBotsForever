@@ -71,6 +71,8 @@ void NoteChanged(Facts const& f)
 #undef TB_NOTE
     if (f.pointLiquid)
         Changed().insert("pointLiquid");
+    if (f.lootAheadPackUnits)
+        Changed().insert("lootAheadPackUnits");
 }
 
 // ---- the plan, from the exported rows (forever/tools/facts_rfc_rows.py) ----
@@ -385,7 +387,7 @@ public:
     // A stand-pull pull row's own spawns, the way CoreStepWorld::StandPullOwn fills them: each pack spawn's formation, alive
     // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed. The spawn ids are
     // its pack spawns' (the row's own creatures), the formation ids their formations' leaders'.
-    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out,
+    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out,
         std::vector<std::uint32_t>& spawnIds, std::vector<std::uint32_t>& formationSpawnIds) override
     {
         for (Mob const& m : mobs)
@@ -426,6 +428,14 @@ public:
                     fx::StandPullOwnObs o;
                     o.formation = m.formation ? m.formation : m.handle;
                     o.alive = o.bodyAlive = o.stealthed = o.formationStealthed = true;
+                    for (Mob const& other : mobs)
+                        if (&other != &m && other.spawnLoaded && other.alive &&
+                            (other.formation ? other.formation : other.handle) == o.formation)
+                        {
+                            float const d = fx::Dist3(other.x, other.y, other.z, step.x, step.y, step.z);
+                            if (o.distPoint < 0.0f || d < o.distPoint)
+                                o.distPoint = d;
+                        }
                     out.push_back(o);
                 }
                 continue;
@@ -439,6 +449,8 @@ public:
             fx::StandPullOwnObs o;
             o.formation = m.formation ? m.formation : m.handle;
             o.bodyAlive = m.alive;
+            if (m.alive)
+                o.distPoint = fx::Dist3(m.x, m.y, m.z, step.x, step.y, step.z);
             o.stealthed = m.stealthed;
             o.inCombat = m.inCombat;
             // The whole formation, escorts the row does not list included (the host's FormationAllStealthed).
@@ -604,6 +616,7 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         lo.inWater = false; lo.casting = true; lo.moveFailed = false; lo.moveFailReason = "none";
     }
     f.pointLiquid = [](float, float, float) { return false; };       // set by the core reader (terrain liquid status)
+    f.lootAheadPackUnits = [](float, float, float, float, std::vector<DungeonRun::LootAheadPackUnit>&) {}; // set by the core reader
     // set by the core reader (TbRunFacts.cpp pointFloorZ: the walkable height under the point); the scripted dungeon is flat at the plan's z, which
     // is what a wipe's return needs to judge a landing point dry and on its floor (SkipLandingDry)
     f.pointFloorZ = [](float, float, float z) { return z; };
@@ -2418,6 +2431,12 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 failures.push_back("a stealthed own formation must be read (all bodies stealthed, none in combat) and passed, a "
                                    "half-stealthed one waited for; got listed " + std::to_string(listed) + " passed " +
                                    std::to_string(passed) + " (" + allR.note + ") waits " + std::to_string(waits));
+            // Nearest alive own body distance from the row's point: the rider stands at the point, the bat 60 yd off; filled even when stealthed, -1 when none alive.
+            float const expectedNearest = fx::Dist3(rider.x, rider.y, rider.z, pull.x, pull.y, pull.z);
+            Facts deadOwn;
+            fx::FillStandPullOwn(deadOwn, {});
+            if (std::fabs(all.standPullOwnNearestYd - expectedNearest) > 0.05f || deadOwn.standPullOwnNearestYd >= 0.0f)
+                failures.push_back("standPullOwnNearestYd must read the nearest alive own body distance from the row point, and -1 when none alive");
         }
         // (c) The other patrols.
         Facts pf = pullFacts(22.0f, true);
@@ -2745,8 +2764,8 @@ void LootCorpseChecks(std::vector<std::string>& failures)
         lead.mapId = plan.map;
         DungeonRun::MoveProbeCache probe;
         fx::ReadStepFacts(f, r, lead, probe, w);
-        if (f.lootCandsRead || !f.lootCands.empty())
-            failures.push_back("a chest of the row's entry at its point: the corpse list must stay unread (the host takes the object first)");
+        if (f.lootCandsRead || !f.lootCands.empty() || !f.lootObjectAtPoint)
+            failures.push_back("a chest of the row's entry at its point: lootObjectAtPoint must be set and the corpse list must stay unread (the host takes the object first)");
     }
     Facts const unknown = read(false, false, false);
     if (unknown.lootCandsRead || !unknown.lootCands.empty())
@@ -2846,6 +2865,7 @@ int main(int argc, char** argv)
     TB_DCAP_FIELDS_Facts(TB_DECL)
 #undef TB_DECL
     declared.insert("pointLiquid");
+    declared.insert("lootAheadPackUnits");
     if (rows.size() != declared.size())
         fail("the table has " + std::to_string(rows.size()) + " rows, Facts has " + std::to_string(declared.size()) + " fields");
     std::map<std::string, int> byStatus;
@@ -2902,6 +2922,114 @@ int main(int argc, char** argv)
             fail("ApplyConfig left a forced-off feature on");
         else
             std::printf("ApplyConfig forces the unported features off: ok\n");
+        fx::Config ffa;
+        ffa.lootFfa = true;
+        Facts on;
+        fx::ApplyConfig(on, ffa);
+        if (on.lootFfaOn)
+            fail("ApplyConfig enabled the loot free-for-all detour on ForeverCore");
+        else
+            std::printf("ApplyConfig forces AiPlayerbot.DungeonRunLootFfa off: ok\n");
+    }
+    // ---- the loot-ahead read (Run::LootAhead): the later loot row's bags and the loot-ahead task answer ----
+    {
+        DungeonRun::Run run;
+        run.lootAhead.ordered = true;
+        run.lootAhead.order = "loot 0x1 Tanky 11885";
+        Facts f;
+        fx::TaskView v;
+        fx::BagObs bag;
+        bag.fact.name = "Tanky";
+        bag.fact.guid = 1;
+        bag.hasStepItem = true;
+        v.bags.push_back(bag);
+        v.taskCarrierKey = 1;
+        v.reply = 2;
+        v.replyText = "invalid-target: The object is gone.";
+        v.lootAheadCorpse.turn = "Healy";
+        v.taskOrder = "loot 0x1 Tanky 11885";
+        fx::ReadLootAheadFacts(f, run, "Tanky", v);
+        if (!f.lootAheadRead || !f.lootAheadItemHeld || f.lootAheadHolder != "Tanky" ||
+            f.lootAheadCarrier != "Tanky" || f.lootAheadTurn != "Healy" || f.lootAheadReply != 2 ||
+            f.lootAheadText.find("gone") == std::string::npos)
+            fail("the loot-ahead read did not copy the bags, carrier, turn holder and task answer");
+        else
+            std::printf("loot-ahead read copies the bags, carrier, turn holder and task answer: ok\n");
+        // The answer of another task order is not the loot-ahead's.
+        Facts other;
+        fx::TaskView stale = v;
+        stale.taskOrder = "loot 0x2 Tanky 7741";
+        fx::ReadLootAheadFacts(other, run, "Tanky", stale);
+        if (other.lootAheadReply != 0)
+            fail("a different task order's answer was read as the loot-ahead's");
+        else
+            std::printf("loot-ahead ignores another task order's answer: ok\n");
+        // ... and the loot-ahead answer is not read as the current step's task answer either.
+        DungeonRun::Run current = run;
+        ai::PlanStep lootStep;
+        lootStep.kind = ai::PlanStepKind::Loot;
+        lootStep.entry = 9956;
+        lootStep.item = 11885;
+        Facts stepFacts;
+        fx::ReadTaskFacts(stepFacts, current, lootStep, "Tanky", v);
+        if (stepFacts.taskReply != 0)
+            fail("the loot-ahead answer was read as the current step's answer");
+        else
+            std::printf("loot-ahead answer is kept out of the current step's taskReply: ok\n");
+        // Cancelled host task (taskCarrierKey 0) or departed carrier sets lootAheadLost.
+        Facts cancelled;
+        fx::TaskView tvCancel = v;
+        tvCancel.reply = 0;
+        tvCancel.taskCarrierKey = 0;
+        tvCancel.taskOrder.clear();
+        fx::ReadLootAheadFacts(cancelled, run, "Tanky", tvCancel);
+        if (!cancelled.lootAheadLost)
+            fail("cancelled loot-ahead host task did not set lootAheadLost");
+        Facts departed;
+        fx::TaskView tvAway = v;
+        tvAway.reply = 0;
+        tvAway.bags.clear();
+        fx::ReadLootAheadFacts(departed, run, "Tanky", tvAway);
+        if (!departed.lootAheadLost)
+            fail("departed loot-ahead carrier did not set lootAheadLost");
+        std::printf("loot-ahead lost order on cancel and carrier departure: ok\n");
+
+        // After a refusal on an ordered candidate corpse, ReadTaskFacts checks the ordered GUID (and party-wide
+        // candidate facts) rather than an empty transferred lootStepCorpse.
+        DungeonRun::Run ref;
+        ref.step = 0;
+        ref.lootRefusal = "loot failed: nothing this bot may loot";
+        ref.lootOrderCorpseGuid = 777;
+        ref.lootStepCorpse = DungeonRun::LootStepCorpse{0, 9956, 888, 0.0f, 0.0f, 0.0f};
+        Facts rf;
+        rf.lootCandsRead = true;
+        DungeonRun::LootCandFact orderedCand;
+        orderedCand.guid = 777;
+        orderedCand.lootable = true;
+        orderedCand.hasItem = true;
+        DungeonRun::LootCandFact emptyTransferred;
+        emptyTransferred.guid = 888;
+        emptyTransferred.lootable = false;
+        emptyTransferred.hasItem = false;
+        rf.lootCands = {orderedCand, emptyTransferred};
+        fx::TaskView rtv;
+        fx::BagObs b1, b2;
+        b1.fact.name = "Tanky"; b1.fact.guid = 1;
+        b2.fact.name = "Healy"; b2.fact.guid = 2;
+        rtv.bags = {b1, b2};
+        rtv.corpse.checked = true;
+        rtv.corpse.hasItem = true;
+        rtv.corpse.turn = "Healy";
+        fx::ReadTaskFacts(rf, ref, lootStep, "Tanky", rtv);
+        if (!rf.corpseChecked || !rf.corpseHasItem || rf.lootTurn != "Healy")
+            fail("ReadTaskFacts did not check the refused ordered corpse and its turn");
+        // Verify Differs handles serializable lootAheadPackRows.
+        Facts packFacts;
+        packFacts.lootAheadPackRowsRead = true;
+        DungeonRun::LootAheadPackUnit packUnit;
+        packUnit.leg = 8; packUnit.seq = 39; packUnit.entry = 8901; packUnit.alive = true;
+        packFacts.lootAheadPackRows.push_back(packUnit);
+        NoteChanged(packFacts);
     }
     // ---- handles ----
     {

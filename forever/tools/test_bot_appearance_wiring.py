@@ -71,9 +71,18 @@ class Roll(unittest.TestCase):
 
 class StableLook(unittest.TestCase):
     def test_the_look_is_written_only_at_creation(self):
+        # The dashboard's 3D view (#1193) reads a character's Customizations to
+        # draw its model; reading is fine. Only a write or a new roll outside the
+        # bot manager would change the look after creation.
+        readers = {ROOT / "forever/src/TbDashboard.cpp"}
         hits = []
         for path in (ROOT / "forever/src").rglob("*.cpp"):
             text = read(path)
+            if path in readers:
+                self.assertNotIn("PickOnePerGroup", text, path)
+                self.assertNotIn("SetCustomizations", text, path)
+                self.assertNotIn("Customizations =", text, path)
+                continue
             if "Customizations" in text or "PickOnePerGroup" in text:
                 hits.append(path)
         self.assertEqual(hits, [MGR])

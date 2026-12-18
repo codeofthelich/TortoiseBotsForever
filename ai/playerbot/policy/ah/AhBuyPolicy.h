@@ -81,17 +81,20 @@ inline AhResolveItemResult ResolveAhBuyItemId(std::string const& query, std::vec
     return out;
 }
 
-// Per-unit price ceiling: 3x AHBot unit value, else 4x vendor buy price,
-// else 10x vendor sell price, else 1g (10000c) fallback cap.
+// Per-unit price ceiling: the highest of 3x AHBot unit value, 4x vendor buy
+// price and 10x vendor sell price, else a 1g (10000c) fallback cap. The
+// vendor anchors keep a low AHBot unit value from rejecting every listing
+// priced from the item's vendor sell value (the standalone seller's base).
 inline std::uint64_t AhComputeMaxUnitPrice(std::uint64_t unitValue, std::uint64_t vendorBuyPrice, std::uint64_t vendorSellPrice)
 {
+    std::uint64_t ceiling = 0;
     if (unitValue > 0)
-        return unitValue * 3;
+        ceiling = unitValue * 3;
     if (vendorBuyPrice > 0)
-        return vendorBuyPrice * 4;
+        ceiling = std::max(ceiling, vendorBuyPrice * 4);
     if (vendorSellPrice > 0)
-        return vendorSellPrice * 10;
-    return 10000;
+        ceiling = std::max(ceiling, vendorSellPrice * 10);
+    return ceiling ? ceiling : 10000;
 }
 
 struct AhBuyInput

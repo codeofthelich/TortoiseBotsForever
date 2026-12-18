@@ -348,4 +348,28 @@ namespace ai
         BreathWatchTrigger(PlayerbotAI* ai) : Trigger(ai, "breath low", 1) {}
         bool IsActive() override;
     };
+
+    // Sole-attacker auto-attack triggers in the < 40 % damage-break band (CharmYieldPolicy.h): ensures a selected
+    // wand user, ranged hunter or melee sole attacker actually starts and maintains its permitted auto-attack while
+    // spells and abilities are vetoed.
+    class CharmedAllySoleShootTrigger : public Trigger
+    {
+    public:
+        CharmedAllySoleShootTrigger(PlayerbotAI* ai) : Trigger(ai, "charmed ally shoot", 1) {}
+        bool IsActive() override;
+    };
+
+    class CharmedAllySoleAutoShotTrigger : public Trigger
+    {
+    public:
+        CharmedAllySoleAutoShotTrigger(PlayerbotAI* ai) : Trigger(ai, "charmed ally auto shot", 1) {}
+        bool IsActive() override;
+    };
+
+    class CharmedAllySoleMeleeTrigger : public Trigger
+    {
+    public:
+        CharmedAllySoleMeleeTrigger(PlayerbotAI* ai) : Trigger(ai, "charmed ally melee", 1) {}
+        bool IsActive() override;
+    };
 }

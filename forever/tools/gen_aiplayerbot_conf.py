@@ -106,6 +106,9 @@ TEMPLATE_NOTES = {
         "off: no bot sells between runs. 1 lets a bot sell grey and unneeded gear to a vendor between dungeon runs; "
         "it never sells the copies a quest in its log still awaits a turn-in for (unfinished or ready to turn in), "
         "a quest-starting item, soulbound gear, or stock the other keep rules protect.",
+    "AiPlayerbot.MovementReasonLog":
+        "off (default): no per-move reason line. 1: out of combat, a grouped bot logs each point move it issues "
+        "(action name, target point and distance), at most one line per second per bot",
     "AiPlayerbot.SubstituteTank":
         "1 (default): a party with no warrior tank and another healer may give the tank role to a paladin or druid with "
         "no tank talents. 0: only a talented tank is read from its Righteous Fury / Bear Form (a protection paladin, a "

@@ -86,7 +86,9 @@ Stops a follower before an unpulled pack in a dungeon.
 <details>
 <summary>How it works in detail</summary>
 
-Inside a dungeon or raid, with the bot out of combat and its leader more than 30 yards ahead, the bot walks the route to the leader itself instead of using the core follow. If an unpulled hostile creature stands on that route, the bot stops 3 yards outside its aggro radius and waits. It stays on until the leader is closer than 25 yards, the pack is gone, or the route changes.
+Inside a dungeon or raid, with the bot out of combat and no stay or passive order, its leader more than 30 yards ahead, the bot walks the route to the leader itself instead of using the core follow. If an unpulled hostile creature stands on that route, the bot stops 3 yards outside its aggro radius and waits. It stays on until the leader is closer than 25 yards, the pack is gone, or the route changes.
+
+While the leader is fighting, the route walk still brings the bot to the fight: the pack the leader fights is already pulled and never blocks, and only an unpulled pack whose aggro radius the route actually enters stops the bot. A tick that cannot start a move and has no pack to hold before is handed back to ordinary follow and combat movement.
 
 While waiting it whispers its master once per pack, at most every 30 seconds: `Pack in the way: <name>. Waiting here - pull it or come back for me.` The check runs once per second and is suspended on a transport.
 
@@ -109,7 +111,7 @@ The idle formation bots take around the party leader.
 - `arrow`: an arrowhead behind the leader's facing.
 - `queue`: a single-file column.
 
-Each bot keeps this formation while it follows; a dungeon or raid can override it with `RaidFollowWedge`.
+Each bot keeps this formation while it follows; a dungeon or raid can override it with `RaidFollowWedge`. A bot walks back to its slot when the leader moves 0.5 yd or more, or turns past about 45 degrees and the slot leaves the 1 yd settle band; smaller turns in place do not move the slot. "Update follow", the formation station, the pack hold and the stall rescue share one 5 yd dead zone.
 
 </details>
 

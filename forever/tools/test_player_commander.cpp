@@ -6,7 +6,9 @@
 // LEAD is owned but whose third member is a pool bot answers `not-yours` naming it. R1b adds the hire cases: a companion the
 // caller hired passes the owner row (lead or member), but only in the `inparty` shape; the Remote shape refuses it
 // `hire-in-party`, a hire whose end is already queued answers `hire-ending` in both shapes, and another player's hire and an
-// in-run hire are still refused.
+// in-run hire are still refused. #1270 adds the Group Finder fill bots: a fill bot in the caller's party passes the owner row
+// (in-party bind and orders), the Remote shape refuses it `fill-in-party`, and another player's or an already released fill
+// bot stays `not-yours`.
 #include "host/player/TbPlayerCommanderPure.h"
 
 #include <cstdio>
@@ -360,6 +362,80 @@ int main()
         CHECK(!c::OwnerOfAll(other));
         CHECK(Refused(other, c::BindRefusal::NotOwned, "not-yours"));
         CHECK(c::JudgeBind(other).name == "Mdps1");
+    }
+
+    // A Group Finder fill bot of the caller's party passes the owner row like a hire: Decide answers not-yours (a pool bot is
+    // not on the caller's account), and the fill's claim on it for the caller's entry is what makes it the caller's. It holds
+    // for the lead and for a member.
+    // case: bind_accepts_the_callers_fill_inparty
+    {
+        c::BindFacts f = InParty();
+        f.members[1].verdict = Pool;
+        f.members[1].fillOfCaller = true;
+        CHECK(c::MemberOwned(f.members[1]));
+        CHECK(c::OwnerOfAll(f));
+        CHECK(c::DecideBind(f) == c::BindRefusal::None);
+
+        c::BindFacts filledLead = InParty();
+        filledLead.members[0].verdict = Pool;
+        filledLead.members[0].fillOfCaller = true;
+        CHECK(c::OwnerOfAll(filledLead));
+        CHECK(c::DecideBind(filledLead) == c::BindRefusal::None);
+    }
+
+    // The Remote shape never takes a fill bot, the lead included: leaving the party ends the fill and the fill lets its bots
+    // go, so the answer names the bot and says to use inparty.
+    // case: remote_bind_refuses_the_callers_fill
+    {
+        c::BindFacts f = Remote();
+        f.members[1].verdict = Pool;
+        f.members[1].fillOfCaller = true;
+        CHECK(c::OwnerOfAll(f));
+        c::BindDecision const decision = c::JudgeBind(f);
+        CHECK(decision.refusal == c::BindRefusal::FillOutOfParty);
+        CHECK(decision.code == "fill-in-party");
+        CHECK(decision.name == "Mheal");
+        CHECK(decision.text.find("Mheal") != std::string::npos);
+        CHECK(decision.text.find("Group Finder fill") != std::string::npos);
+        CHECK(decision.text.find("inparty") != std::string::npos);
+
+        c::BindFacts filledLead = Remote();
+        filledLead.members[0].verdict = Pool;
+        filledLead.members[0].fillOfCaller = true;
+        CHECK(Refused(filledLead, c::BindRefusal::FillOutOfParty, "fill-in-party"));
+        CHECK(c::JudgeBind(filledLead).name == "Mtank");
+    }
+
+    // Another player's fill bot and a fill bot the fill already released carry no fill claim for this caller, so the owner
+    // row refuses them as not-yours in both shapes.
+    // case: bind_refuses_anothers_or_released_fill
+    {
+        c::BindFacts other = InParty();
+        other.members[1].verdict = Pool;                    // fillOfCaller false: another player's fill
+        CHECK(!c::OwnerOfAll(other));
+        CHECK(Refused(other, c::BindRefusal::NotOwned, "not-yours"));
+        CHECK(c::JudgeBind(other).name == "Mheal");
+
+        c::BindFacts released = Remote();
+        released.members[1].verdict = Pool;                 // fillOfCaller false: the fill released it
+        CHECK(Refused(released, c::BindRefusal::NotOwned, "not-yours"));
+
+        c::BindFacts otherLead = InParty();
+        otherLead.members[0].verdict = Pool;
+        CHECK(Refused(otherLead, c::BindRefusal::NotOwned, "not-yours"));
+    }
+
+    // Orders follow the same owner rule: a fill bot of the caller's party is ordered, another player's or a released one is
+    // refused not-yours.
+    // case: cmd_accepts_the_callers_fill
+    {
+        c::OrderFacts f = Order();
+        f.members[1].verdict = Pool;
+        f.members[1].fillOfCaller = true;
+        CHECK(c::JudgeOrder(f).refusal == c::OrderRefusal::None);
+        f.members[1].fillOfCaller = false;
+        CHECK(c::JudgeOrder(f).refusal == c::OrderRefusal::NotOwned);
+        CHECK(c::JudgeOrder(f).code == "not-yours");
     }
 
     // A companion the caller hired whose end is already queued is refused in both shapes, the lead included: it was removed

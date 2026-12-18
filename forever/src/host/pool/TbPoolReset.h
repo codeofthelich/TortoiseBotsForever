@@ -81,6 +81,29 @@ bool PurgePaused();
 // `.tb pool start`: clears the latch; false and `why` when it could not be written.
 bool ClearPurgePause(std::string& why);
 
+// `.tb pool pairs fix [dry]`: pool bots (ready rows on the pool's accounts only) whose race/class pair is not one Forever
+// offers (ai/playerbot/policy/world/ForeverRacePairs.h). A dry run lists every bad pair with its per-pair count and the
+// bots skipped (guild-claimed, hired, mastered/owned by a player, in a guild, or grouped with a real player) and changes
+// nothing. Without dry, the eligible bots are deleted through the reset's own one-per-tick path (same facts re-read,
+// same auction refusal and module-row cleanup) and re-created with valid pairs via the normal pool creation job; the
+// skipped bots and every player character are never touched.
+struct PairsFixReport
+{
+    bool ok = false;
+    bool dryRun = true;
+    bool started = false;            // true only when the repair job was scheduled
+    std::uint32_t scanned = 0;       // ready pool characters inspected
+    std::uint32_t bad = 0;           // of those, with a pair Forever does not offer
+    std::uint32_t targets = 0;       // of those, eligible for deletion and re-creation
+    std::uint32_t skipped = 0;       // of those, left untouched (reason in `lines`)
+    std::string message;             // why nothing ran, when `ok` is false
+    std::string summary;
+    std::vector<std::string> pairLines;  // one per disallowed pair: the pair and its count
+    std::vector<std::string> lines;      // one per bad bot: what would happen / skipped reason
+};
+
+PairsFixReport FixPairs(bool dryRun);
+
 } // namespace Reset
 } // namespace pool
 } // namespace TortoiseBots

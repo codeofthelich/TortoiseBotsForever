@@ -52,6 +52,7 @@ enum class BindRefusal : uint8_t
     NotOwned,
     HireEnding,
     HireOutOfParty,
+    FillOutOfParty,
     Foreign,
 };
 
@@ -60,7 +61,7 @@ enum class BindRefusal : uint8_t
 // Battle.net account, so Decide answers not-yours for it; the in-party shape is the only one that takes a hire);
 // `pendingDismissal` says that hire's end is already queued (it was removed from its group and has not been deleted yet);
 // `foreign` is h3::CheckBotAccess refusing the bot (another commander binds it, or another player leads its party), with
-// the code that check answered.
+// the code that check answered; `fillOfCaller` says the Group Finder fill still claims the bot for the caller's entry.
 struct Member
 {
     std::string name;
@@ -69,6 +70,7 @@ struct Member
     bool pendingDismissal = false;
     bool foreign = false;
     std::string foreignCode;
+    bool fillOfCaller = false;
 };
 
 struct BindFacts
@@ -104,14 +106,14 @@ struct BindDecision
     std::string name;   // the bot a member refusal is about, else ""
 };
 
-// A member passes the owner row when Decide allows it, or when the caller hired it: the recorded hirer is the caller, so
-// the binding takes the companion as it takes an owned character. Only the not-yours row is covered; an in-run or non-bot
-// hire keeps Decide's own refusal.
+// A member passes the owner row when Decide allows it, or when the caller hired it or the Group Finder fill placed it for
+// the caller's party: the recorded hirer or fill claim is the caller's, so the binding takes the bot as it takes an owned
+// character. Only the not-yours row is covered; an in-run or non-bot bot keeps Decide's own refusal.
 inline bool MemberOwned(Member const& member)
 {
     if (member.verdict == Verdict::Allowed)
         return true;
-    return member.hireOfCaller && member.verdict == Verdict::NotYours;
+    return (member.hireOfCaller || member.fillOfCaller) && member.verdict == Verdict::NotYours;
 }
 
 // The first member the owner rule refuses, the lead included.
@@ -143,6 +145,18 @@ inline Member const* FirstHireOutOfParty(BindFacts const& facts)
         return nullptr;
     for (std::size_t i = 0; i < facts.members.size(); ++i)
         if (facts.members[i].hireOfCaller)
+            return &facts.members[i];
+    return nullptr;
+}
+
+// The first bot the caller's Group Finder fill placed in a Remote bind. Leaving the party ends the fill and the fill lets
+// its bots go, so a fill bot is taken only in the in-party shape, where the caller stays in the party.
+inline Member const* FirstFillOutOfParty(BindFacts const& facts)
+{
+    if (facts.inPartyWord)
+        return nullptr;
+    for (std::size_t i = 0; i < facts.members.size(); ++i)
+        if (facts.members[i].fillOfCaller)
             return &facts.members[i];
     return nullptr;
 }
@@ -340,6 +354,15 @@ inline BindDecision JudgeBind(BindFacts const& facts)
         decision.name = member->name;
         return decision;
     }
+    if (Member const* member = FirstFillOutOfParty(facts))
+    {
+        BindDecision decision;
+        decision.refusal = BindRefusal::FillOutOfParty;
+        decision.code = "fill-in-party";
+        decision.text = member->name + " is a Group Finder fill bot: bind it with inparty, because leaving the party lets the fill release it.";
+        decision.name = member->name;
+        return decision;
+    }
     if (Member const* member = FirstForeign(facts))
     {
         BindDecision decision;
@@ -511,7 +534,8 @@ inline std::string PlayerOrderOffText(RC::BindingKind kind, RC::FeatureGates con
 }
 
 // The order's decision, in the order the docs print it: the surface switch, the caller's card, the card's own switch, the
-// battleground, then every member (the lead included) under the owner rule, a hire of the caller counting as its own.
+// battleground, then every member (the lead included) under the owner rule, a hire or fill bot of the caller counting as
+// its own.
 inline OrderDecision JudgeOrder(OrderFacts const& facts)
 {
     auto fixed = [](OrderRefusal refusal, char const* code, std::string text)

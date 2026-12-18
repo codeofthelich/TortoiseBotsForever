@@ -1,0 +1,15 @@
+# Blackrock Depths (map 230): the mesh distance of the two move rows that the round-4 patrol/stand fix adds
+# (2026_12_12_96_tortoisebots_plan_blackrock_depths_r4_patrols_stands.sql, 2026-12-12). Probed offline on the server's ForeverCore v16
+# mmaps (map 230: 0230.mmap + its tiles) with forever-agent's `forever path-check --server-filter` (the server's player filter), a
+# point probe `--from P --to P` (the walkable mesh point nearest to the row's point): `off_yd` is the 3D distance from the row's point
+# to it, `mesh_z` its z. Every point is on the mesh (off_yd <= 1.0). forever/tools/test_plan_rows_forever.py
+# (test_blackrock_depths_r4_1212) holds these two points to this list by leg, seq and point. Regenerate it after any change to a
+# move row here. The pull rows of the same fix are not listed.
+# The hops of the same rows were probed the same way (one complete path each, length against its straight line):
+#   667.57 -29.29 -73.42 -> leg 4 seq 45:      8.7 yd (straight 8.7)
+#   leg 4 seq 45 -> 739.45 -57.81 -71.83:     86.0 yd (straight 86.0)
+#   1280.92 -437.6 -91.97 -> leg 8 seq 41:     9.1 yd (straight 9.1)
+#   leg 8 seq 41 -> 1313.05 -460.21 -91.95:   32.0 yd (straight 32.0)
+# leg	seq	kind	x	y	z	off_yd	mesh_z
+4	45	move	660.000	-25.000	-73.420	0.53	-72.89
+8	41	move	1290.000	-438.000	-91.970	0.17	-91.80

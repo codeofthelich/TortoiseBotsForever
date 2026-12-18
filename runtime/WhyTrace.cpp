@@ -357,6 +357,13 @@ bool WhyTraceService::Traces(PlayerbotAI* ai) const
         GuidKeyCompat(ai->GetBot()->GetGUID()) == botGuid_;
 }
 
+void WhyTraceService::Note(PlayerbotAI* ai, std::string const& what, std::string const& detail)
+{
+    if (!Traces(ai))
+        return;
+    Emit(std::string(kPrefix) + "note|" + botName_ + "|" + what + "|" + detail, WorldTimer::getMSTime());
+}
+
 void WhyTraceService::NoteTickStart(uint64_t botRaw, std::vector<std::pair<std::string, float>> const& pending)
 {
     if (!session_.active() || botRaw != botGuid_)

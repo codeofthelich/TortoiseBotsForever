@@ -82,6 +82,12 @@ class RescueReadWiring(unittest.TestCase):
     def test_scan_is_wider_than_the_filter(self):
         self.assertEqual(SRC.count("Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd)"), 2)
 
+    def test_loot_step_scan_uses_requested_corpse_coordinates(self):
+        at = SRC.index("else if (rec.run.lootStepScanWanted")
+        branch = SRC[at:SRC.index(";", at) + 1]
+        self.assertIn("ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, false)", branch)
+        self.assertNotIn("restStep->x", branch)
+
 
 if __name__ == "__main__":
     unittest.main()

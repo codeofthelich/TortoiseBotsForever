@@ -2,11 +2,12 @@
 //   g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_pool_composition_policy.cpp -o /tmp/test_pool_composition_policy && /tmp/test_pool_composition_policy
 //
 // The composition is a decision (FOREVER-W0-W4-SPEC.md, round W0-A): 100 picks are 50/50 factions (plus or minus one), every
-// vanilla race 12 or 13 times, and no pair outside the vanilla race/class table. A race the policy does not know, or a pair the
+// vanilla race 12 or 13 times, and no pair outside the Forever race/class table. A race the policy does not know, or a pair the
 // client cannot make, would put a character that cannot be created in the pool: it must never come out.
 #include "ai/playerbot/policy/world/PoolCompositionPolicy.h"
 
 #include <cstdio>
+#include <initializer_list>
 
 namespace w = TortoiseBots::world;
 
@@ -27,15 +28,19 @@ int main()
     CHECK(!w::IsAllianceRace(w::RaceOrc) && !w::IsAllianceRace(w::RaceUndead) && !w::IsAllianceRace(w::RaceTauren) && !w::IsAllianceRace(w::RaceTroll));
 
     // The class lists are the vanilla ones and only valid pairs: the spec's refusals hold, the legal pairs do not.
-    CHECK(!w::IsVanillaPair(w::RaceHuman, w::ClassDruid) && !w::IsVanillaPair(w::RaceHuman, 6 /*death knight*/) && !w::IsVanillaPair(w::RaceHuman, w::ClassShaman));
-    CHECK(!w::IsVanillaPair(w::RaceOrc, w::ClassPaladin) && !w::IsVanillaPair(w::RaceOrc, w::ClassDruid) && !w::IsVanillaPair(w::RaceOrc, w::ClassPriest));
-    CHECK(!w::IsVanillaPair(w::RaceTauren, w::ClassRogue) && !w::IsVanillaPair(w::RaceTauren, w::ClassMage) && !w::IsVanillaPair(w::RaceTauren, w::ClassWarlock));
-    CHECK(!w::IsVanillaPair(w::RaceDwarf, w::ClassDruid) && !w::IsVanillaPair(w::RaceGnome, w::ClassPaladin));
-    CHECK(!w::IsVanillaPair(w::RaceTroll, w::ClassPaladin) && !w::IsVanillaPair(w::RaceTroll, w::ClassWarlock));
-    CHECK(w::IsVanillaPair(w::RaceHuman, w::ClassPaladin) && w::IsVanillaPair(w::RaceTauren, w::ClassDruid));
-    CHECK(w::IsVanillaPair(w::RaceUndead, w::ClassWarlock) && w::IsVanillaPair(w::RaceTroll, w::ClassMage));
-    CHECK(!w::IsVanillaPair(9, w::ClassWarrior));          // goblin: never a pool race
-    CHECK(!w::IsVanillaPair(0, w::ClassWarrior));
+    CHECK(!w::IsForeverPair(w::RaceHuman, w::ClassDruid) && !w::IsForeverPair(w::RaceHuman, 6 /*death knight*/) && !w::IsForeverPair(w::RaceHuman, w::ClassShaman));
+    CHECK(!w::IsForeverPair(w::RaceOrc, w::ClassPaladin) && !w::IsForeverPair(w::RaceOrc, w::ClassDruid) && !w::IsForeverPair(w::RaceOrc, w::ClassPriest));
+    CHECK(!w::IsForeverPair(w::RaceTauren, w::ClassRogue) && !w::IsForeverPair(w::RaceTauren, w::ClassMage) && !w::IsForeverPair(w::RaceTauren, w::ClassWarlock));
+    CHECK(!w::IsForeverPair(w::RaceDwarf, w::ClassDruid) && !w::IsForeverPair(w::RaceGnome, w::ClassPaladin));
+    CHECK(!w::IsForeverPair(w::RaceTroll, w::ClassPaladin) && w::IsForeverPair(w::RaceTroll, w::ClassWarlock));
+    CHECK(!w::IsForeverPair(w::RaceNightElf, w::ClassMage) && !w::IsForeverPair(w::RaceNightElf, w::ClassWarlock));
+    CHECK(!w::IsForeverPair(w::RaceNightElf, w::ClassShaman) && !w::IsForeverPair(w::RaceUndead, w::ClassHunter));
+    CHECK(!w::IsForeverPair(w::RaceGnome, w::ClassHunter) && !w::IsForeverPair(w::RaceTauren, w::ClassPriest));
+    CHECK(!w::IsForeverPair(w::RaceTauren, w::ClassPaladin));
+    CHECK(w::IsForeverPair(w::RaceHuman, w::ClassPaladin) && w::IsForeverPair(w::RaceTauren, w::ClassDruid));
+    CHECK(w::IsForeverPair(w::RaceUndead, w::ClassWarlock) && w::IsForeverPair(w::RaceTroll, w::ClassMage));
+    CHECK(!w::IsForeverPair(9, w::ClassWarrior));          // goblin: never a pool race
+    CHECK(!w::IsForeverPair(0, w::ClassWarrior));
 
     // 100 picks: serial 0..99, a class roll that changes every call.
     int perRace[9] = {};
@@ -44,7 +49,7 @@ int main()
     {
         w::PoolComposition pick = w::CompositionAt(serial, serial * 7u + 3u);
         CHECK(w::IsVanillaRace(pick.race));
-        CHECK(w::IsVanillaPair(pick.race, pick.klass));
+        CHECK(w::IsForeverPair(pick.race, pick.klass));
         CHECK(pick.race >= 1 && pick.race <= 8);
         ++perRace[pick.race];
         (w::IsAllianceRace(pick.race) ? alliance : horde) += 1;
@@ -61,7 +66,7 @@ int main()
     {
         std::uint8_t count = 0;
         std::uint8_t const* classes = w::ClassesOfRace(std::uint8_t(race), count);
-        CHECK(classes != nullptr && count >= 4 && count <= 6);
+        CHECK(classes != nullptr && count >= 4 && count <= 7);
         std::uint32_t serial = 0;
         while (serial < 100 && w::CompositionAt(serial, 0).race != race)
             ++serial;
@@ -71,7 +76,7 @@ int main()
         {
             w::PoolComposition pick = w::CompositionAt(serial, roll);
             CHECK(pick.race == race);
-            CHECK(w::IsVanillaPair(race, pick.klass));
+            CHECK(w::IsForeverPair(race, pick.klass));
             if (pick.klass < 12)
                 seen[pick.klass] = true;
         }
@@ -107,7 +112,7 @@ int main()
         std::uint16_t const human = w::CompositionRaceBit(w::RaceHuman);
         w::PoolComposition afterHuman = w::CompositionAt(0, 0, human);
         CHECK(afterHuman.race == w::RaceDwarf);
-        CHECK(w::IsVanillaPair(afterHuman.race, afterHuman.klass));
+        CHECK(w::IsForeverPair(afterHuman.race, afterHuman.klass));
         CHECK(w::CompositionAt(0, 0, std::uint16_t(human | w::CompositionRaceBit(w::RaceDwarf))).race == w::RaceNightElf);
         w::PoolComposition none = w::CompositionAt(0, 0, std::uint16_t(human | w::CompositionRaceBit(w::RaceDwarf)
             | w::CompositionRaceBit(w::RaceNightElf) | w::CompositionRaceBit(w::RaceGnome)));
@@ -128,14 +133,22 @@ int main()
             w::CensusPoolComposition dwarf = w::CensusCompositionAt(0, 200, raceRoll, 0, human);
             CHECK(dwarf.klass == w::ClassPaladin && dwarf.race == w::RaceDwarf);
         }
-        w::CensusPoolComposition empty = w::CensusCompositionAt(0, 200, 0, 0, std::uint16_t(human | w::CompositionRaceBit(w::RaceDwarf)));
-        CHECK(empty.klass == w::ClassPaladin && empty.race == 0);
+        // Retiring every alliance race that can be a paladin leaves no paladin; the roll picks another allowed alliance pair.
+        w::CensusPoolComposition noPaladin = w::CensusCompositionAt(0, 200, 0, 0, std::uint16_t(human | w::CompositionRaceBit(w::RaceDwarf)));
+        CHECK(noPaladin.klass != w::ClassPaladin && noPaladin.race != 0);
+        CHECK(w::IsAllianceRace(noPaladin.race));
+        CHECK(w::IsForeverPair(noPaladin.race, noPaladin.klass));
+        std::uint16_t const allAlliance = std::uint16_t(w::CompositionRaceBit(w::RaceHuman) | w::CompositionRaceBit(w::RaceDwarf)
+            | w::CompositionRaceBit(w::RaceNightElf) | w::CompositionRaceBit(w::RaceGnome)
+            | w::CompositionRaceBit(w::RaceSkyborneAlliance));
+        w::CensusPoolComposition empty = w::CensusCompositionAt(0, 200, 0, 0, allAlliance);
+        CHECK(empty.race == 0);
         std::uint16_t const noSkyborne = std::uint16_t(w::CompositionRaceBit(w::RaceSkyborneAlliance) | w::CompositionRaceBit(w::RaceSkyborneHorde));
         for (std::uint32_t roll = 0; roll < 1000; ++roll)
         {
             w::CensusPoolComposition side = w::CensusCompositionAt(roll % 2, roll, roll * 7u, 0, noSkyborne);
             CHECK(side.race != w::RaceSkyborneAlliance && side.race != w::RaceSkyborneHorde);
-            CHECK(w::IsCensusPair(side.race, side.klass));
+            CHECK(w::IsForeverPair(side.race, side.klass));
         }
     }
 
@@ -157,7 +170,7 @@ int main()
                 {
                     std::uint8_t const race = w::CensusRaceForClass(faction, klass, roll);
                     CHECK(race != 0);
-                    CHECK(w::IsCensusPair(race, klass));
+                    CHECK(w::IsForeverPair(race, klass));
                     CHECK(w::IsAllianceRace(race) == (faction == 0));
                 }
             }

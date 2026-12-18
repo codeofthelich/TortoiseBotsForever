@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include "FollowDeadZonePolicy.h"
 
 namespace ai
 {
@@ -33,6 +34,8 @@ namespace ai
     // (hysteresis): a leader standing near 30 yd must not flip the bot
     // between the core follow and the hold every second.
     constexpr float kDungeonFollowHoldReleaseDistanceYd = 25.0f;
+    static_assert(kDungeonFollowHoldReleaseDistanceYd > kFollowDeadZoneYd,
+        "the pack hold must release before the leader is inside the follow dead zone");
 
     // Stop this far outside the creature's aggro radius, so a small step,
     // a waypoint rounding or the pack's idle shuffle does not pull it.
@@ -52,18 +55,32 @@ namespace ai
     constexpr unsigned kDungeonFollowHoldTellCooldownSec = 30;
 
     // Gate: the pack-aware walk only replaces the core follow in a dungeon,
-    // with the option on, the bot out of combat and the leader far ahead:
-    // more than 30 yd to switch it on, more than 25 yd to keep it on. The
-    // leader's own fight does not open the gate: a bot far behind that walks
-    // to it pulls every pack on the way, and the pack the leader fights is in
-    // combat, so it is never the one the bot holds before.
+    // with the option on, the bot out of combat, no stay/passive order and
+    // the leader far ahead: more than 30 yd to switch it on, more than 25 yd
+    // to keep it on. The leader's own fight does not close the gate: the bot
+    // walks the route to the fight while FindFollowHoldPoint still stops it
+    // only for an unpulled pack whose aggro radius the route actually enters
+    // (the pack the leader fights is in combat and never blocks), and
+    // DungeonFollowHoldOwnsTick hands a tick that cannot walk back to the
+    // ordinary follow/combat movement.
     inline bool UseDungeonFollowHold(bool enabled, bool inDungeon, bool botInCombat,
-        bool leaderInCombat, float leaderDistance, bool alreadyOn = false)
+        bool leaderInCombat, float leaderDistance, bool alreadyOn = false,
+        bool playerOrderAllows = true)
     {
         (void)leaderInCombat;
-        if (!enabled || !inDungeon || botInCombat)
+        if (!enabled || !inDungeon || botInCombat || !playerOrderAllows)
             return false;
         return leaderDistance > (alreadyOn ? kDungeonFollowHoldReleaseDistanceYd : kDungeonFollowHoldLeaderDistanceYd);
+    }
+
+    // Whether the hold-before-packs walk owns this follow tick. With the
+    // leader fighting, the walk exists to bring the bot to the fight: it owns
+    // the tick while it is walking or standing at a pack it would pull, and
+    // hands a tick that neither walks nor holds a pack back to the ordinary
+    // follow/combat movement, so the gate never parks the bot.
+    inline bool DungeonFollowHoldOwnsTick(bool leaderInCombat, bool movedOrHoldingAtPack)
+    {
+        return !leaderInCombat || movedOrHoldingAtPack;
     }
 
     struct FollowHoldPoint

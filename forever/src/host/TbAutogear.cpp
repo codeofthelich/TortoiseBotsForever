@@ -898,6 +898,11 @@ void RefitRecordedGearMode(Player* bot)
         bot->SaveToDB();
 }
 
+bool IsEnabled()
+{
+    return sPlayerbotAIConfig.ownedBotAutogearEnabled;
+}
+
 } // namespace autogear
 } // namespace TortoiseBots
 
@@ -908,6 +913,7 @@ namespace TortoiseBots
 namespace autogear
 {
 
+bool IsEnabled() { return false; }
 bool HandleBotAutogear(Player*, bool, player::OwnerScope const&, std::string_view) { return false; }
 bool HandleBotRegear(Player*, bool, player::OwnerScope const&, std::string_view) { return false; }
 void RefitRecordedGearMode(Player*) { }

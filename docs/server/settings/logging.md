@@ -36,6 +36,7 @@ The live dashboard in this build uses the Go observability daemon (`tools/observ
 | [`AiPlayerbot.ActionLogMaxFileMB`](#aiplayerbotactionlogmaxfilemb) | `100` | Size at which one bot's log file is rotated. |
 | [`AiPlayerbot.ActionLogMaxAgeDays`](#aiplayerbotactionlogmaxagedays) | `3` | Age at which old action log files are removed at server start. |
 | [`AiPlayerbot.ActionCountsLog`](#aiplayerbotactioncountslog) | `0` | Writes cumulative action success/failure counts to CSV. |
+| [`AiPlayerbot.MovementReasonLog`](#aiplayerbotmovementreasonlog) | `0` | Logs each point move of an out-of-combat grouped bot, rate-limited. |
 | [`AiPlayerbot.HealerDiagnostics`](#aiplayerbothealerdiagnostics) | `0` | Writes healer snapshots and failed heal checks to `bot_events.csv`. |
 | [`AiPlayerbot.RaidBossDiagnostics`](#aiplayerbotraidbossdiagnostics) | `0` | Writes boss threat samples, boss spell hits and cast cancels to `bot_events.csv`. |
 | [`AiPlayerbot.CastEvents`](#aiplayerbotcastevents) | `0` | Writes how often each bot cast each spell, per window, to `bot_events.csv`. |
@@ -192,6 +193,17 @@ cp logs/action_counts.csv /tmp/actions_early.csv
 cp logs/action_counts.csv /tmp/actions_late.csv
 python3 tools/action_counts_report.py /tmp/actions_early.csv /tmp/actions_late.csv --top 10
 ```
+
+</details>
+
+### `AiPlayerbot.MovementReasonLog`
+Logs why an out-of-combat grouped bot moves.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+With this on, each `MoveTo`/`MovePoint` an out-of-combat grouped bot issues writes one line to the bot log: bot name, action name, target map and point, distance from the bot, and how many moves were folded into the previous rate-limit window. At most one line per bot per second is written. This is a diagnosis switch and changes no movement decision.
 
 </details>
 

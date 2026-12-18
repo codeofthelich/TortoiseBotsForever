@@ -23,4 +23,24 @@ namespace ai
     {
         return soldByAnyVendorWithoutLimit;
     }
+
+    // A green/blue weapon or armour piece the bot will not wear (not soulbound,
+    // not equipped, not a quest/keep/upgrade item, not a tool or reserved trade
+    // good) is worth listing even when the item-usage value would vendor it.
+    inline bool AhMarketGearSellable(std::uint32_t itemClass, std::uint32_t quality, bool soulbound,
+        bool equipped, bool conjured, bool nonEmptyBag, bool professionTool, bool reservedTradeGood, bool wantedByBot)
+    {
+        constexpr std::uint32_t kClassWeapon = 2;
+        constexpr std::uint32_t kClassArmor = 4;
+        constexpr std::uint32_t kQualityUncommon = 2;
+        if (itemClass != kClassWeapon && itemClass != kClassArmor)
+            return false;
+        if (quality < kQualityUncommon)
+            return false;
+        if (soulbound || equipped || conjured || nonEmptyBag)
+            return false;
+        if (professionTool || reservedTradeGood || wantedByBot)
+            return false;
+        return true;
+    }
 } // namespace ai

@@ -13,6 +13,7 @@
 #include "host/TbAddonInfo.h"
 #include "host/TbAddonOrders.h"
 #include "host/TbAddonRosterPure.h"
+#include "host/TbAddonVerbs.h"
 #include "host/TbUpdateCheck.h"
 #include "host/player/TbPlayerAuthPure.h"
 #include "runtime/ClaimLifecycle.h"
@@ -252,8 +253,7 @@ std::vector<ClaimedRow> ClaimedRows(Player* requester, std::uint32_t callerBnet)
 
 std::string TransportFor(Player* requester)
 {
-    // TB's AddonCommandChannel exactly: the pre-BG group first, then the
-    // current one; a BG group (or none) means chat.
+    // Pre-BG group first, then the current one; a BG group or no group falls back to self-whisper when the channel is on.
     Group* group = requester ? requester->GetOriginalGroup() : nullptr;
     bool const hadOriginal = group != nullptr;
     if (!group)
@@ -277,6 +277,7 @@ void SendTrailer(Player* requester)
     addon::Send(requester, std::string(kVerbsEnd));
     std::vector<std::string> caps = CapsFor(addon::AdvertisedCaps(), HasTbPermission(requester));
     addonorders::AppendDynamicOrderCaps(caps);
+    addonverbs::AppendDynamicVerbCaps(caps);
     addon::Send(requester, CapsLine(caps));
     addon::Send(requester, TransportLine(TransportFor(requester)));
 }

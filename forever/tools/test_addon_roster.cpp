@@ -117,15 +117,17 @@ int main()
             "164:237;182:230;186:245");
     }
 
-    // TRANSPORT verdict follows TB's AddonCommandChannel: party only for a
-    // grouped requester while the channel switch is on and the group is no BG.
+    // TRANSPORT verdict: party for a grouped non-BG requester, whisper when
+    // solo or in a BG group while the channel switch is on, none when off.
     // case: transport_verdict
     {
         using roster::TransportVerdict;
         CHECK(TransportVerdict(true, true, false) == "party");
         CHECK(TransportVerdict(false, true, false) == "none");
-        CHECK(TransportVerdict(true, false, false) == "none");
-        CHECK(TransportVerdict(true, true, true) == "none");
+        CHECK(TransportVerdict(false, false, false) == "none");
+        CHECK(TransportVerdict(true, false, false) == "whisper");
+        CHECK(TransportVerdict(true, true, true) == "whisper");
+        CHECK(roster::TransportLine("whisper") == "TBM:TRANSPORT|whisper");
         CHECK(roster::TransportLine("none") == "TBM:TRANSPORT|none");
     }
 
@@ -137,11 +139,13 @@ int main()
         CHECK(roster::VerbsBegin(41) == "TBM:VERBS_BEGIN|41");
         CHECK(roster::VerbsBegin(0) == "TBM:VERBS_BEGIN|0");
         CHECK(std::string(roster::kVerbsEnd) == "TBM:VERBS_END");
-        CHECK(roster::CapsLine(roster::CapsFor({}, false)) == "TBM:CAPS|claimed-roster");
+        CHECK(roster::CapsLine(roster::CapsFor({}, false)) == "TBM:CAPS|claimed-roster,min-addon=1.1.0");
+        CHECK(roster::MinAddonCap() == "min-addon=1.1.0");
+        CHECK(roster::CapsLine(roster::CapsFor({}, true)) == "TBM:CAPS|claimed-roster,min-addon=1.1.0,tb-gm");
         CHECK(roster::CapsLine(roster::CapsFor({ "engage", "flee", "pull-seconds" }, false)) ==
-            "TBM:CAPS|claimed-roster,engage,flee,pull-seconds");
+            "TBM:CAPS|claimed-roster,min-addon=1.1.0,engage,flee,pull-seconds");
         CHECK(roster::CapsLine(roster::CapsFor({ "engage", "flee", "pull-seconds" }, true)) ==
-            "TBM:CAPS|claimed-roster,engage,flee,pull-seconds,tb-gm");
+            "TBM:CAPS|claimed-roster,min-addon=1.1.0,engage,flee,pull-seconds,tb-gm");
         CHECK(roster::JoinTokens({}) == "");
     }
 

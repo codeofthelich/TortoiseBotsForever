@@ -26,7 +26,9 @@ namespace gear
 
 // Item level = required level + 5 on Forever, so level + 5 is gear of the bot's own level.
 inline constexpr std::uint32_t kPoolIlvlOverLevel = 5;
-// The target band is [max - 8, max].
+// The target band is [max(level, max - 8), max]: a kit piece is never below the bot's own level in item level while
+// such a piece exists (Sagiroth 2026-12-18: a level-40 bot wears at least item level 40). Widening below the level
+// happens only for a slot with nothing in the band.
 inline constexpr std::uint32_t kPoolIlvlWindow = 8;
 // Widening step when a slot has nothing in the band.
 inline constexpr std::uint32_t kPoolIlvlWidenStep = 4;
@@ -40,13 +42,14 @@ struct PoolIlvlWindow
 };
 
 // level < 60: max = min(level + 5, globalMax); level >= 60: max = GearItemLevelCap(level, aboveLevel, globalMax)
-// (the unchanged owner rule at 60: 61 by default). min = max > 8 ? max - 8 : 1.
+// (the unchanged owner rule at 60: 61 by default). min = max(level, max - 8), never above max.
 inline PoolIlvlWindow PoolGearWindow(std::uint32_t level, std::uint32_t aboveLevel, std::uint32_t globalMax)
 {
     std::uint32_t const maxIlvl = level < 60
         ? std::min(level + kPoolIlvlOverLevel, globalMax)
         : GearItemLevelCap(level, aboveLevel, globalMax);
-    std::uint32_t const minIlvl = maxIlvl > kPoolIlvlWindow ? maxIlvl - kPoolIlvlWindow : 1;
+    std::uint32_t const bandMin = maxIlvl > kPoolIlvlWindow ? maxIlvl - kPoolIlvlWindow : 1;
+    std::uint32_t const minIlvl = std::min(std::max<std::uint32_t>({ bandMin, level, 1 }), maxIlvl);
     return { minIlvl, maxIlvl };
 }
 

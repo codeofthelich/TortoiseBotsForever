@@ -17,7 +17,8 @@ void CombatStrategy::InitCombatTriggers(std::list<TriggerNode*> &triggers)
 {
     triggers.push_back(new TriggerNode(
         "invalid target",
-        NextAction::array(0, new NextAction("select new target", 89.0f), NULL)));
+        NextAction::array(0, new NextAction("select new target", 89.0f),
+            new NextAction("reach leader", 88.0f), NULL)));
 
     triggers.push_back(new TriggerNode(
         "mounted",

@@ -65,13 +65,15 @@ void WarlockStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
     // only combat tap; the top-up band pre-taps out of combat only.
 
     triggers.push_back(new TriggerNode(
-        "no mana",
+        "wand low mana",
         NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
 
-    // Each Turtle wand shot renews the GCD, so a running wand keeps Shadow
-    // Bolt (and Life Tap) "not ready" for as long as it runs. Stop it once
-    // Shadow Bolt is held back by that GCD alone (mana is back): above the
-    // corruption/life tap rows, below the HIGH tier, like the mage row.
+    triggers.push_back(new TriggerNode(
+        "finish with wand",
+        NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
+
+    // ForeverCore: wand shots place no GCD, so the wand stop only answers
+    // the trigger API; WandManaMultiplier suppresses nukes in wand mode.
     triggers.push_back(new TriggerNode(
         "wand blocks nuke",
         NextAction::array(0, new NextAction("stop wand", ACTION_NORMAL + 5), NULL)));
@@ -424,10 +426,8 @@ void WarlockCcStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "fear",
         NextAction::array(0, new NextAction("fear on cc", ACTION_INTERRUPT + 1), NULL)));
 
-    // Each wand shot renews the GCD, so "banish" and "fear" (they need the
-    // spell ready) never fire while a wand runs: stop the wand while one
-    // waits. Above both rows; the higher interrupt rows are not ready under
-    // the wand GCD either, or are the felhunter's.
+    // Keep the stop-wand row in the CC kit; on ForeverCore a cast interrupts
+    // the wand itself, so this only fires when the CC probe still says waiting.
     triggers.push_back(new TriggerNode(
         "wand blocks cc",
         NextAction::array(0, new NextAction("stop wand", ACTION_INTERRUPT + 3), NULL)));

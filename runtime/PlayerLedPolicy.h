@@ -726,7 +726,8 @@ inline bool AllDone(const DungeonRun::Run& r, const State& pl)
 inline bool BetweenPulls(const DungeonRun::Run& r)
 {
     return r.state == DungeonRun::State::Running && !r.fighting && !r.regroup && r.hold.empty() &&
-        !DungeonRun::InEvent(r) && (r.phase == DungeonRun::Phase::Begin || r.phase == DungeonRun::Phase::Gather);
+        !DungeonRun::InEvent(r) && !(r.lootAhead.active && r.lootAhead.ordered) &&
+        (r.phase == DungeonRun::Phase::Begin || r.phase == DungeonRun::Phase::Gather);
 }
 
 // ... and no pull of it has gone out yet: the run may still change its mind about which pack it is.
@@ -738,20 +739,33 @@ inline bool BeforeItsPull(const DungeonRun::Run& r)
 // The run moved off the picked step (DungeonRun::NextStep: cleared, skipped, left out of reach): it is done. A run
 // sent back to an earlier step (an event that failed or a wipe in a hold: DungeonRun::EventFailed, RearmEventOnWipe
 // go back to the event's start step) follows it: that step and the ones up to the picked one are open again.
+inline void SyncRunState(DungeonRun::Run& r, const State& pl)
+{
+    r.playerLed = pl.on;
+    r.playerLedDone.clear();
+    if (pl.on)
+        r.playerLedDone.insert(pl.done.begin(), pl.done.end());
+}
+
 inline void NoteDone(DungeonRun::Run& r, State& pl)
 {
     if (pl.picked == kNone || r.step == pl.picked)
+    {
+        SyncRunState(r, pl);
         return;
+    }
     if (r.step < pl.picked)
     {
         for (std::size_t i = r.step; i <= pl.picked; ++i)
             pl.done.erase(i);
         pl.picked = r.step;
+        SyncRunState(r, pl);
         return;
     }
     pl.done.insert(pl.picked);
     pl.lastDone = pl.picked;
     pl.picked = kNone;
+    SyncRunState(r, pl);
 }
 
 // S6: an event's chain goes on by itself. When the step just done started an event (a ritual, an open, a use, a
@@ -894,6 +908,7 @@ inline bool Pick(DungeonRun::Run& r, State& pl, const Anchor& a, const std::vect
 {
     if (!pl.on || !r.plan || r.state != DungeonRun::State::Running)
         return false;
+    SyncRunState(r, pl);
     std::size_t const stepBefore = r.step;
     if (a.team)
         pl.team = a.team;
@@ -1114,6 +1129,7 @@ inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& 
 {
     if (!pl.on)
         return DungeonRun::Tick(r, in, dt, lines);
+    SyncRunState(r, pl);
     pl.stillMs = a.read && !a.moving ? pl.stillMs + dt : 0;
     bool const playerFight = pl.playerFight;
     pl.playerFight = false;
@@ -1140,6 +1156,25 @@ inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& 
     std::string const down = DownOrAway(r, pl, in, a, dt);
     if (down != "-")
         return down;
+    // The bots' distance for the gather is the player's (the run never gathers them on the tank).
+    DungeonRun::Facts f = in;
+    // No route return in a player-led run: its walk would be dropped (the player leads the way), the gather held for it, and the member would follow
+    // the player while the stall clock ran out into a pause.
+    f.reviveRouteReturn = false;
+    if (a.read)
+        f.maxMemberYd = a.botsMaxYd;
+    if (r.lootAhead.active && r.lootAhead.ordered)
+    {
+        pl.straggleMs = 0;
+        if (!f.anyInCombat && !f.leadInCombat && f.engagedUnits.empty())
+        {
+            std::string lootOrder;
+            if (DungeonRun::LootAheadTick(r, f, lootOrder, dt))
+                return lootOrder;
+            if (!r.lootAhead.active && !r.lootAhead.ordered && !pl.stay && pl.held == State::Held::None)
+                return "follow";
+        }
+    }
     if (pl.picked == kNone)
     {
         if (AllDone(r, pl))
@@ -1152,18 +1187,12 @@ inline std::string Tick(DungeonRun::Run& r, State& pl, const DungeonRun::Facts& 
         r.note = IdleNote(r, pl, a);
         return std::string();
     }
-    // The bots' distance for the gather is the player's (the run never gathers them on the tank).
-    DungeonRun::Facts f = in;
-    // No route return in a player-led run: its walk would be dropped (the player leads the way), the gather held for it, and the member would follow
-    // the player while the stall clock ran out into a pause.
-    f.reviveRouteReturn = false;
-    if (a.read)
-        f.maxMemberYd = a.botsMaxYd;
     // The gate holds a step at its start: a pull, and an object or event step before its order (the event's own
     // waves and its hold are never held).
     const PlanStep* cur = DungeonRun::Current(r);
     bool const quiet = !f.anyInCombat && !r.regroup && !r.fighting && r.hold.empty() && !r.eventOn &&
         cur && cur->kind != PlanStepKind::Hold && !ChainMove(r, pl) && !r.orderSent &&
+        !(r.lootAhead.active && r.lootAhead.ordered) &&
         (r.phase == DungeonRun::Phase::Begin || r.phase == DungeonRun::Phase::Gather) && f.dead == 0 &&
         DungeonRun::PartyDead(f) == 0;
     if (quiet)
@@ -1252,6 +1281,9 @@ inline bool SkipNearest(DungeonRun::Run& r, State& pl, const Anchor& a)
         return false;
     pl.done.insert(idx);
     r.notCleared.insert(idx);
+    SyncRunState(r, pl);
+    if ((r.lootAhead.pending || r.lootAhead.active) && r.lootAhead.step == idx)
+        DungeonRun::ForgetLootAhead(r);
     r.note = "skipped " + StepName(r, idx);
     return true;
 }

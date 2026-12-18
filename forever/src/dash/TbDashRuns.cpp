@@ -168,6 +168,7 @@ P::RunView ViewOf(run::RunRec const& rec, int64 nowUnix, uint32 nowMs)
             s.kind = ai::PlanStepRowKindName(step);
             s.x = step.x;
             s.y = step.y;
+            s.z = step.z;
             s.radius = step.radius;
             s.entry = step.entry;
             s.label = step.label;

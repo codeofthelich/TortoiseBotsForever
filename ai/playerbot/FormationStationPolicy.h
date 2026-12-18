@@ -11,14 +11,15 @@
 
 #include <cmath>
 #include <cstdint>
+#include "FollowDeadZonePolicy.h"
 
 namespace ai
 {
     // Hysteresis band (2D yards). The station re-arms when the bot stands
     // more than kEnter off its slot and keeps aiming until it is inside
     // kExit. Walking for less than the band would jitter the bot every tick;
-    // kEnter sits well inside the follow trigger's 5 yd dead zone, so a bot
-    // the core follow parked out of formation still corrects.
+    // kEnter sits well inside the shared follow dead zone (FollowDeadZonePolicy.h),
+    // so a bot the core follow parked out of formation still corrects.
     constexpr float kFormationStationEnterYd = 1.5f;
     constexpr float kFormationStationExitYd = 1.0f;
 
@@ -40,13 +41,20 @@ namespace ai
     // 3 s; chasing each roll would fidget the bot in place.
     constexpr float kFormationStationLeaderStillYd = 0.5f;
 
+    // A leader turning in place moves a facing-relative slot without moving
+    // the leader. Small turns (up to ~45 degrees) are ignored: the station
+    // keeps the facing it settled with, so the slot does not move under the
+    // bot. A larger turn is a new facing; the station re-arms only when the
+    // slot actually moved past the exit tolerance.
+    constexpr float kFormationStationTurnRad = 0.7853981633974483f;
+
     // The station owns the bot only near its slot. The slot can stand well out
     // from the leader (the outer column of a five-wide line at the dungeon
     // follow range is 8 yd out), so the reach follows the slot, not the
-    // leader: past the slot's own leader distance plus this margin the follow
-    // action's walk is the cheaper route, and a slot aimed at from there is
-    // stale by the time the bot gets there.
-    constexpr float kFormationStationOwnYd = 6.0f;
+    // leader: past the slot's own leader distance plus the shared follow dead
+    // zone the follow action's walk is the cheaper route, and a slot aimed at
+    // from there is stale by the time the bot gets there.
+    constexpr float kFormationStationOwnYd = kFollowDeadZoneYd;
 
     // The trigger's reach test, kept here so the dungeon line case has a
     // standalone check: the bot may stand farther from the leader than the
@@ -72,10 +80,15 @@ namespace ai
         bool gaveUp = false;        // the slot failed: only the leader re-arms it
         float settleLeaderX = 0.0f; // leader when the bot last settled
         float settleLeaderY = 0.0f;
+        float settleLeaderFacing = 0.0f; // leader facing when the bot last settled
+        float settleSlotX = 0.0f;   // slot when the bot last settled
+        float settleSlotY = 0.0f;
         float settleBotX = 0.0f;    // bot when it last settled
         float settleBotY = 0.0f;
         float leaderX = 0.0f;       // leader at this tick
         float leaderY = 0.0f;
+        float stableLeaderFacing = 0.0f; // facing the slot is computed with
+        bool hasStableFacing = false;
         float prevLeaderX = 0.0f;   // leader at the previous tick
         float prevLeaderY = 0.0f;
         std::uint32_t stillSinceMs = 0; // when the leader last moved
@@ -106,6 +119,46 @@ namespace ai
         return std::sqrt(dx * dx + dy * dy);
     }
 
+    inline float FormationStationNormalizeAngle(float angle)
+    {
+        constexpr float kPi = 3.14159265358979323846f;
+        while (angle > kPi)
+            angle -= 2.0f * kPi;
+        while (angle < -kPi)
+            angle += 2.0f * kPi;
+        return angle;
+    }
+
+    inline float FormationStationAngleDiff(float a, float b)
+    {
+        if (!std::isfinite(a) || !std::isfinite(b))
+            return 0.0f;
+        return std::fabs(FormationStationNormalizeAngle(a - b));
+    }
+
+    inline void FormationStationRotatePoint(float cx, float cy, float x, float y, float angle,
+        float& outX, float& outY)
+    {
+        float const dx = x - cx;
+        float const dy = y - cy;
+        float const c = std::cos(angle);
+        float const s = std::sin(angle);
+        outX = cx + dx * c - dy * s;
+        outY = cy + dx * s + dy * c;
+    }
+
+    // The trigger's fast path: the leader has neither moved nor turned far
+    // enough to change the station's facing, so the settled slot is unchanged.
+    inline bool FormationStationLeaderStill(FormationStationMemory const& memory,
+        float leaderX, float leaderY, float leaderFacing)
+    {
+        if (FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) >
+            kFormationStationLeaderStillYd)
+            return false;
+        return !memory.hasStableFacing ||
+            FormationStationAngleDiff(leaderFacing, memory.stableLeaderFacing) <= kFormationStationTurnRad;
+    }
+
     // Gives this slot up: the station stands aside until the leader moves on,
     // and the follow action owns the bot again.
     inline void FormationStationGiveUp(FormationStationMemory& memory, float botX, float botY)
@@ -116,6 +169,9 @@ namespace ai
         memory.stopWalkDue = false;
         memory.settleLeaderX = memory.leaderX;
         memory.settleLeaderY = memory.leaderY;
+        memory.settleLeaderFacing = memory.stableLeaderFacing;
+        memory.settleSlotX = memory.slotX;
+        memory.settleSlotY = memory.slotY;
         memory.settleBotX = botX;
         memory.settleBotY = botY;
     }
@@ -127,7 +183,7 @@ namespace ai
     // is re-aimed on the throttle above, and a walk that stopped short of the
     // slot is re-sent once the bot has stopped moving.
     inline void FormationStationTick(FormationStationMemory& memory, unsigned int formation,
-        float botX, float botY, float leaderX, float leaderY,
+        float botX, float botY, float leaderX, float leaderY, float leaderFacing,
         float slotX, float slotY, float slotZ, unsigned int slotMap,
         bool botMoving, std::uint32_t nowMs)
     {
@@ -136,6 +192,20 @@ namespace ai
             memory = FormationStationMemory();
             memory.formation = formation;
         }
+
+        // Keep the slot on the facing the station settled with until the
+        // leader turns past the threshold; then take the new facing. The
+        // caller's slot is computed from the live facing, so rotate it back
+        // to the stable facing about the leader.
+        if (!memory.hasStableFacing ||
+            FormationStationAngleDiff(leaderFacing, memory.stableLeaderFacing) > kFormationStationTurnRad)
+        {
+            memory.stableLeaderFacing = leaderFacing;
+            memory.hasStableFacing = true;
+        }
+        float const facingCorrection = FormationStationNormalizeAngle(memory.stableLeaderFacing - leaderFacing);
+        if (std::fabs(facingCorrection) > 1e-4f)
+            FormationStationRotatePoint(leaderX, leaderY, slotX, slotY, facingCorrection, slotX, slotY);
 
         memory.leaderX = leaderX;
         memory.leaderY = leaderY;
@@ -187,6 +257,9 @@ namespace ai
             memory.settled = true;
             memory.settleLeaderX = leaderX;
             memory.settleLeaderY = leaderY;
+            memory.settleLeaderFacing = memory.stableLeaderFacing;
+            memory.settleSlotX = slotX;
+            memory.settleSlotY = slotY;
             memory.settleBotX = botX;
             memory.settleBotY = botY;
             return;
@@ -200,11 +273,19 @@ namespace ai
         bool const leaderMovedSinceSettle =
             FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) >
                 kFormationStationLeaderStillYd;
+        bool const leaderTurnedSinceSettle = memory.hasStableFacing &&
+            FormationStationAngleDiff(memory.stableLeaderFacing, memory.settleLeaderFacing) >
+                kFormationStationTurnRad;
+        bool const slotMovedSinceSettle =
+            FormationStationDistance(slotX, slotY, memory.settleSlotX, memory.settleSlotY) >
+                kFormationStationExitYd;
+        bool const leaderReArmed = leaderMovedSinceSettle ||
+            (leaderTurnedSinceSettle && slotMovedSinceSettle);
         bool const botMovedSinceSettle =
             FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) > kFormationStationExitYd;
-        if (memory.gaveUp && leaderMovedSinceSettle)
+        if (memory.gaveUp && leaderReArmed)
             memory.gaveUp = false;
-        bool const armed = !memory.settled || leaderMovedSinceSettle ||
+        bool const armed = !memory.settled || leaderReArmed ||
             (!memory.gaveUp && botMovedSinceSettle);
 
         if (!memory.walking)
@@ -294,5 +375,30 @@ namespace ai
     inline bool FormationStationOwns(FormationStationMemory const& memory, unsigned int formation)
     {
         return memory.walking && memory.formation == formation && memory.slotFresh;
+    }
+
+    // Whether the station holds the bot on (or within the hysteresis band of)
+    // its slot. A bot there has been told to stand on the slot (the station
+    // will not walk it until it passes kEnter), so a party member standing on
+    // the slot must not push it off and have the station walk it back. A
+    // station that gave up, or a bot far from its slot, does not hold it.
+    inline bool FormationStationHoldsSlot(FormationStationMemory const& memory, unsigned int formation,
+        unsigned int botMap, float botX, float botY)
+    {
+        if (memory.formation != formation || memory.gaveUp || memory.slotMap != botMap)
+            return false;
+        if (!memory.settled && !memory.walking)
+            return false;
+        float const slotX = memory.walking ? memory.slotX : memory.settleSlotX;
+        float const slotY = memory.walking ? memory.slotY : memory.settleSlotY;
+        return FormationStationDistance(botX, botY, slotX, slotY) <= kFormationStationEnterYd;
+    }
+
+    // Whether a collision with another unit should unstack the bot. A party
+    // member overlapping a slot the station holds does not push it off; real
+    // stacking with no settled slot (or with a non-party unit) still unstackes.
+    inline bool CollisionUnstackAllowed(bool stationHoldsSlot, bool otherPartyOrLeader)
+    {
+        return !(stationHoldsSlot && otherPartyOrLeader);
     }
 }
