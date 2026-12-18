@@ -64,10 +64,10 @@ class RunReleaseHoldWiringTest(unittest.TestCase):
     def test_player_master_on_the_instance_map_asks_for_a_rezzer(self):
         # #1272: no longer a blind "return false"; the bot waits only while someone alive on the map can resurrect.
         u = self.useful
-        self.assertIn("return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter()) ==", u)
+        self.assertIn("return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter(), DungeonCrewInCombat()) ==", u)
         self.assertNotIn("(bot->GetMap()->IsRaid() || bot->GetMap()->IsDungeon()))\n                return false;", u)
         pm = body(SEAM, "inline AutoRelease PlayerMasterInstanceRelease(", "\n}\n")
-        self.assertIn("return livingRezzerOnMap ? AutoRelease::Wait : AutoRelease::Release;", pm)
+        self.assertIn("return livingRezzerOnMap || crewInCombat ? AutoRelease::Wait : AutoRelease::Release;", pm)
 
     def test_fresh_instance_falls_back_to_the_map_entrance_trigger(self):
         # #1272: a fresh instance has no entrance (only a saved lock restores one) and the host sets one only for a commanded
