@@ -1331,15 +1331,32 @@ struct LeadGround
     bool inWater = false;
 };
 
-inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
+struct LeadGroundRead
 {
-    f.leadFloorZ = DungeonRun::LeadFloorZ(g.mapFloorZ, g.probeFound, g.probeZ);
-    f.leadOffFloor = DungeonRun::LeadOffFloorRead(leadZ, g.mmapLoaded, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater,
+    bool offFloor = false;
+    float floorZ = 0.0f;
+    bool floorUnread = true;
+};
+
+inline LeadGroundRead JudgeLeadGround(float leadZ, LeadGround const& g)
+{
+    LeadGroundRead out;
+    out.floorZ = DungeonRun::LeadFloorZ(g.mapFloorZ, g.probeFound, g.probeZ);
+    out.offFloor = DungeonRun::LeadOffFloorRead(leadZ, g.mmapLoaded, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater,
         g.onTransport, g.surfaceFound, g.surfaceZ);
-    f.leadOnTransport = g.onTransport;
     // No navmesh, or no height at all (the floor fell back to the lead's own Z): leadOffFloor false is then "not judged", not "on its floor".
     // Water and a transport are judged states (the lead bot is not hovering), so they stay valid readings.
-    f.leadFloorUnread = !g.mmapLoaded || (!g.surfaceFound && !g.probeFound && !g.inWater && !g.onTransport);
+    out.floorUnread = !g.mmapLoaded || (!g.surfaceFound && !g.probeFound && !g.inWater && !g.onTransport);
+    return out;
+}
+
+inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
+{
+    LeadGroundRead const read = JudgeLeadGround(leadZ, g);
+    f.leadFloorZ = read.floorZ;
+    f.leadOffFloor = read.offFloor;
+    f.leadOnTransport = g.onTransport;
+    f.leadFloorUnread = read.floorUnread;
 }
 
 // ---- the lead and the guard reads ----
@@ -1728,6 +1745,7 @@ struct StandPullOwnObs
     // The spawn's own body (the map holds it): alive, carrying a stealth or invisibility aura (IsStealthed), in combat. A
     // formation of stealthed bodies is unpullable (Pullable), so StandPullStealthedPass passes the row instead of waiting.
     bool bodyAlive = false;
+    float distPoint = -1.0f;
     bool stealthed = false;
     bool inCombat = false;
     // The whole formation, read by the host over every loaded member of the creature's group (not only the row's own
@@ -1807,6 +1825,7 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
     bool anyUnread = false;
     for (StandPullOwnObs const& o : seen)
         anyUnread = anyUnread || o.unread;
+    f.standPullOwnUnread = f.standPullOwnUnread || anyUnread; // the stealth bait: no formation is dead on an unread own spawn
     for (StandPullOwnObs const& o : seen)
     {
         // The formation's own read (formationStealthed: every configured member accounted for, the living ones stealthed and out
@@ -1823,6 +1842,9 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
     }
     for (StandPullOwnObs const& o : seen)
     {
+        if (o.alive && o.distPoint >= 0.0f &&
+            (f.standPullOwnNearestYd < 0.0f || o.distPoint < f.standPullOwnNearestYd))
+            f.standPullOwnNearestYd = o.distPoint;
         if (!o.formation)
             continue;
         if (std::find(f.standPullOwnRead.begin(), f.standPullOwnRead.end(), o.formation) == f.standPullOwnRead.end())

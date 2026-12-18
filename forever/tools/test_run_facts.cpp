@@ -387,7 +387,7 @@ public:
     // A stand-pull pull row's own spawns, the way CoreStepWorld::StandPullOwn fills them: each pack spawn's formation, alive
     // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed. The spawn ids are
     // its pack spawns' (the row's own creatures), the formation ids their formations' leaders'.
-    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out,
+    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out,
         std::vector<std::uint32_t>& spawnIds, std::vector<std::uint32_t>& formationSpawnIds) override
     {
         for (Mob const& m : mobs)
@@ -428,6 +428,14 @@ public:
                     fx::StandPullOwnObs o;
                     o.formation = m.formation ? m.formation : m.handle;
                     o.alive = o.bodyAlive = o.stealthed = o.formationStealthed = true;
+                    for (Mob const& other : mobs)
+                        if (&other != &m && other.spawnLoaded && other.alive &&
+                            (other.formation ? other.formation : other.handle) == o.formation)
+                        {
+                            float const d = fx::Dist3(other.x, other.y, other.z, step.x, step.y, step.z);
+                            if (o.distPoint < 0.0f || d < o.distPoint)
+                                o.distPoint = d;
+                        }
                     out.push_back(o);
                 }
                 continue;
@@ -441,6 +449,8 @@ public:
             fx::StandPullOwnObs o;
             o.formation = m.formation ? m.formation : m.handle;
             o.bodyAlive = m.alive;
+            if (m.alive)
+                o.distPoint = fx::Dist3(m.x, m.y, m.z, step.x, step.y, step.z);
             o.stealthed = m.stealthed;
             o.inCombat = m.inCombat;
             // The whole formation, escorts the row does not list included (the host's FormationAllStealthed).
@@ -2421,6 +2431,12 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 failures.push_back("a stealthed own formation must be read (all bodies stealthed, none in combat) and passed, a "
                                    "half-stealthed one waited for; got listed " + std::to_string(listed) + " passed " +
                                    std::to_string(passed) + " (" + allR.note + ") waits " + std::to_string(waits));
+            // Nearest alive own body distance from the row's point: the rider stands at the point, the bat 60 yd off; filled even when stealthed, -1 when none alive.
+            float const expectedNearest = fx::Dist3(rider.x, rider.y, rider.z, pull.x, pull.y, pull.z);
+            Facts deadOwn;
+            fx::FillStandPullOwn(deadOwn, {});
+            if (std::fabs(all.standPullOwnNearestYd - expectedNearest) > 0.05f || deadOwn.standPullOwnNearestYd >= 0.0f)
+                failures.push_back("standPullOwnNearestYd must read the nearest alive own body distance from the row point, and -1 when none alive");
         }
         // (c) The other patrols.
         Facts pf = pullFacts(22.0f, true);

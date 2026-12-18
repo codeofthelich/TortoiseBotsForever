@@ -155,6 +155,7 @@ struct Order
     uint32 retreatGen = 0;
     uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
     uint32 standHoldToken = 0;  // come: the run's stand-pull tank walk back (DungeonRun::StandHoldWalkToken); 0 = any other come
+    uint32 recallToken = 0;     // come: the run's member recall walk (DungeonRun::StandHoldRecallToken); 0 = any other come
     uint32 standReturnToken = 0; // come/follow: the firing-stand return move token (DungeonRun::StandReturnMoveToken); 0 = none
     float stayRangeYd = 0.0f;   // come: a tighter stay range than the follow range for this order's point (the fight-back stand return and retreat); 0 = none
 };
@@ -1196,6 +1197,7 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.retreatRunId = o.retreatRunId;
     hold.spec.retreatStep = o.retreatStep;
     hold.spec.retreatGen = o.retreatGen;
+    hold.spec.recallToken = o.recallToken;
     hold.losSerial = o.losSerial;
     hold.standReturnToken = o.standReturnToken;
     if (run::RunRec* runRec = RunOf(bot))
@@ -1342,8 +1344,12 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
                 DungeonRun::StandFightBackRetreatLive(runRec->run, runHold->second.spec.retreatStep,
                     runHold->second.spec.retreatGen))) &&
         DungeonRun::StandFightBackRetreatKeepsHold(runRec->run, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+    // The member recall walk (DungeonRun::StandHoldRecallLive) calls a hit member off the stand back while the fight goes on: its hold keeps
+    // the stay that executes that walk for as long as the recall is live. The lead's own hold is the tank's (StandTankHoldKeeps above).
+    bool const recallKept = runHold != RunHolds().end() && runHold->second.spec.recallToken != 0 && runRec &&
+        runRec->leader != bot->GetGUID() && DungeonRun::StandHoldRecallLive(runRec->run, runHold->second.spec.recallToken);
     if (!run::RunHoldLiftedInFightForLead(true, isRunLead, runLive, leadInCombat, mobOnPartyMember,
-            (isRunLead && DungeonRun::StandTankHoldKeeps(runRec->run)) || retreatKept))
+            (isRunLead && DungeonRun::StandTankHoldKeeps(runRec->run)) || retreatKept || recallKept))
         return;
     if (isRunLead && runRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(runRec->run))
         return;
@@ -3170,6 +3176,7 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.retreatGen = spec.retreatGen;
     order.passiveToken = spec.passiveToken;
     order.standHoldToken = spec.standHoldToken;
+    order.recallToken = spec.recallToken;
     order.standReturnToken = spec.standReturnToken;
     order.stayRangeYd = spec.stayRangeYd;
     order.losSerial = spec.losSerial;

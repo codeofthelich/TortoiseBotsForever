@@ -1991,6 +1991,25 @@ void ReadGuard(Ctx& c, Facts& f)
 }
 
 // ---- the lead's own state ----
+fx::LeadGround ReadLeadGroundOf(Player* lead, Map* map, float leadZ)
+{
+    fx::LeadGround g;
+    g.mapFloorZ = leadZ;
+    if (map)
+    {
+        float const height = GetHeightCompat(map, lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
+        g.surfaceFound = height > INVALID_HEIGHT + 1.0f;
+        g.surfaceZ = height;
+        if (g.surfaceFound)
+            g.mapFloorZ = height;
+        ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), leadZ);
+        g.mmapLoaded = feet.isMmapLoaded(lead->GetInstanceId());
+    }
+    g.onTransport = lead->GetTransport() != nullptr;
+    g.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    return g;
+}
+
 void ReadLead(Ctx& c, Facts& f)
 {
     perfguard::ScopedWork perfLead("pass", "run", "lead");
@@ -2025,20 +2044,9 @@ void ReadLead(Ctx& c, Facts& f)
     // The floor under the lead (Commander.cpp:11796): the map's height read; no navmesh feet probe on ForeverCore (leadFloorZ is the height read).
     fx::LeadGround& g = lo.ground;
     float const leadZ = lead->GetPositionZ();
-    g.mapFloorZ = leadZ;
     if (map)
-    {
         ++c.R().heightQueries;
-        float const height = GetHeightCompat(map, lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
-        g.surfaceFound = height > INVALID_HEIGHT + 1.0f;
-        g.surfaceZ = height;
-        if (g.surfaceFound)
-            g.mapFloorZ = height;
-        ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), leadZ);
-        g.mmapLoaded = feet.isMmapLoaded(lead->GetInstanceId());
-    }
-    g.onTransport = lead->GetTransport() != nullptr;
-    g.inWater = lo.inWater;
+    g = ReadLeadGroundOf(lead, map, leadZ);
     // The group's raid icons (Group.h:365): a mark is a handle.
     if (Group* group = lead->GetGroup())
     {
@@ -2501,6 +2509,17 @@ public:
         // One observation of a body: its formation, whether it lives, and (a stand-pull pull row only) whether the WHOLE formation is
         // stealthed, read over the configured members (ReadFormationStealth), once per formation. A dead body (a corpse still
         // loaded) takes the same read, so a surviving stealthed escort counts whether the corpse is loaded or gone.
+        // The distance to the row's point is the stealth bait's note alone (Facts::standPullOwnNearestYd): read on a bait row only,
+        // and a formation's members are listed once per read (FormationMembers scans the spawn data).
+        bool const baitRow = DungeonRun::StealthBaitRow(&step);
+        std::map<std::uint32_t, std::vector<std::uint32_t>> membersOf;
+        auto formationMembers = [&membersOf](std::uint32_t leader) -> std::vector<std::uint32_t> const&
+        {
+            auto it = membersOf.find(leader);
+            if (it == membersOf.end())
+                it = membersOf.emplace(leader, FormationMembers(leader)).first;
+            return it->second;
+        };
         auto observe = [&](Creature* creature)
         {
             fx::StandPullOwnObs o;
@@ -2508,6 +2527,19 @@ public:
             CreatureGroup* const group = creature->GetFormation();
             o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
             o.bodyAlive = creature->IsAlive();
+            if (baitRow && o.bodyAlive)
+                o.distPoint = ai::PlanDistance(creature->GetPositionX(), creature->GetPositionY(),
+                    creature->GetPositionZ(), step.x, step.y, step.z);
+            else if (baitRow && o.alive && group)
+                for (std::uint32_t member : formationMembers(std::uint32_t(group->GetLeaderSpawnId())))
+                    if (Creature* alive = _c.map->GetCreatureBySpawnId(member))
+                        if (alive->IsAlive())
+                        {
+                            float const d = ai::PlanDistance(alive->GetPositionX(), alive->GetPositionY(),
+                                alive->GetPositionZ(), step.x, step.y, step.z);
+                            if (o.distPoint < 0.0f || d < o.distPoint)
+                                o.distPoint = d;
+                        }
             o.stealthed = IsStealthed(creature);
             o.inCombat = creature->IsInCombat();
             if (standPullRow)
@@ -3440,6 +3472,22 @@ void ReadStep(Ctx& c, Facts& f)
     }
 }
 }   // namespace
+
+LeadFloorNow ReadLeadFloorNow(Player* lead)
+{
+    LeadFloorNow out;
+    if (!InWorldPlayer(lead))
+        return out;
+    out.inWorld = true;
+    out.alive = lead->IsAlive();
+    out.z = lead->GetPositionZ();
+    fx::LeadGround const g = ReadLeadGroundOf(lead, lead->FindMap(), out.z);
+    fx::LeadGroundRead const read = fx::JudgeLeadGround(out.z, g);
+    out.floorZ = read.floorZ;
+    out.offFloor = read.offFloor;
+    out.floorUnread = read.floorUnread;
+    return out;
+}
 
 // The task can tick before the next policy read. Use the same current-row
 // observation at both boundaries, never the previous tick's cached result.

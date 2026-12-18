@@ -1016,6 +1016,9 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     // runs) and keeps the tank's pull handoff across its reset.
     if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)
         batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);
+    // The member recall walk keeps its member's hold through the fight while the recall is live (TbOrders.cpp LiftRunHoldInFight).
+    if (ctx.runRec && !ctx.runRec->run.standHoldRecallSentWalk.empty() && order == ctx.runRec->run.standHoldRecallSentWalk)
+        batch.Back().recallToken = DungeonRun::StandHoldRecallToken(ctx.runRec->run);
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;

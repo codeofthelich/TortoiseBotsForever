@@ -873,6 +873,45 @@ static void TestStandPullFlagOnBossAndPull()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
 }
 
+// kPlanFlagStealthBait (2147483648): only a pull row that is also a stand pull (8192) with timeout_s in 60..600.
+static void TestStealthBaitFlag()
+{
+    CHECK(kPlanFlagStealthBait == 2147483648);
+    CHECK((kPlanFlagStealthBait & (kPlanFlagStandPull | kPlanFlagStandPullNoWalk | kPlanFlagStandPullFightBack |
+                                   kPlanFlagStandPullPathParam | kPlanFlagCrewGuard)) == 0);
+    for (std::uint32_t timeout : {60u, 300u, 600u})
+    {
+        PlanStep pull = Step(0, 73, PlanStepKind::Pull, -70.5f, 463.0f, -4.4f);
+        pull.entries = {11473};
+        pull.flags = kPlanFlagStandPull | kPlanFlagStealthBait;
+        pull.timeoutS = timeout;
+        CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None);
+        CHECK(!pull.timeoutDefaulted && (pull.flags & kPlanFlagStealthBait));
+    }
+    for (std::uint32_t badTimeout : {0u, 59u, 601u, 900u})
+    {
+        PlanStep bad = Step(0, 73, PlanStepKind::Pull, -70.5f, 463.0f, -4.4f);
+        bad.entries = {11473};
+        bad.flags = kPlanFlagStandPull | kPlanFlagStealthBait;
+        bad.timeoutS = badTimeout;
+        CHECK(NormalizePlanStep(bad) == PlanStepRefusal::BadParam);
+    }
+    PlanStep noStand = Step(0, 73, PlanStepKind::Pull, -70.5f, 463.0f, -4.4f);
+    noStand.entries = {11473};
+    noStand.flags = kPlanFlagStealthBait;
+    noStand.timeoutS = 300;
+    CHECK(NormalizePlanStep(noStand) == PlanStepRefusal::BadParam);
+    PlanStep boss = Step(0, 74, PlanStepKind::Boss, -70.5f, 463.0f, -4.4f);
+    boss.entry = 11473;
+    boss.flags = kPlanFlagStandPull | kPlanFlagStealthBait;
+    boss.timeoutS = 300;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::BadParam);
+    PlanStep move = Step(0, 72, PlanStepKind::Move, -50.0f, 470.0f, -3.0f);
+    move.flags = kPlanFlagStandPull | kPlanFlagStealthBait;
+    move.timeoutS = 300;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+}
+
 // fu: kPlanFlagStandPullFightBack (67108864): only a pull row that is also a stand pull; the flag alone, a move row and
 // a boss row are refused.
 static void TestStandPullFightBackFlag()
@@ -1424,6 +1463,7 @@ int main()
     TestPlainOpenUnchanged();
     TestStandPullFlagOnBossAndPull();
     TestStandPullFightBackFlag();
+    TestStealthBaitFlag();
     TestNoSkipFlagOnBossRowsOnly();
     TestGatedBossesAreNeverWaivedByDefault();
     TestRequiredBossEntryIsNeverWaived();

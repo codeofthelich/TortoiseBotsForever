@@ -32,6 +32,7 @@ DEFAULTS = {
     "WalkMovingCapSec": "120",
     "DeepUnitYd": "5.0",
     "WadeDepthYd": "2.03128",
+    "StandHoldRecallSec": "0",
 }
 
 

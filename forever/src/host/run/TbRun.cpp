@@ -512,6 +512,23 @@ Player* InWorld(ObjectGuid guid)
     return player && player->IsInWorld() ? player : nullptr;
 }
 
+// The map a living lead bot belongs to while a teleport is in flight: the core keeps the old map in GetMapId() until the
+// worldport ack, so a teleport back to the plan's map would still read as the old one. A dead lead keeps its current/last map
+// (the #313 death rule); otherwise, or with no destination set, this is the same map.
+uint32 LeadTravelMap(Player* lead)
+{
+    if (!lead)
+        return 0;
+    uint32 const last = lead->GetMapId();
+    if (lead->IsAlive() && lead->IsBeingTeleported())
+    {
+        uint32 const dest = lead->GetTeleportDest().Location.GetMapId();
+        if (dest != MAPID_INVALID)
+            return dest;
+    }
+    return last;
+}
+
 bool InCombatWithPet(Player* bot)
 {
     if (bot->IsInCombat())
@@ -2206,6 +2223,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
 
     Player* lead = InWorld(rec.leader);
+    Player* const leadConnected = ObjectAccessor::FindConnectedPlayer(rec.leader);
     Group* group = lead ? lead->GetGroup() : nullptr;
     bool const playerLed = IsPlayerLed(rec);
     // A player-led run: the player leads the party, and the mode ends when the key is switched off (a config reload), as the Turtle run does.
@@ -2319,14 +2337,22 @@ void TickRun(RunRec& rec, uint32 nowMs)
         {
             // #313: a dead lead bot on the plan's map counts as back (it is a corpse or a ghost there, the policy's death rules deal with it), so a
             // pause whose cause died is not left to a human resume; a dead lead away from the plan's map is still off it.
-            bool const back = lead && !DungeonRun::LeadCountsOffMap(true, lead->IsInWorld(), lead->IsAlive(), lead->IsBeingTeleported(),
-                lead->GetMapId(), plan->map);
+            bool const back = leadConnected && !DungeonRun::LeadCountsOffMap(true, leadConnected->IsInWorld(), leadConnected->IsAlive(),
+                leadConnected->IsBeingTeleported(), leadConnected->GetMapId(), LeadTravelMap(leadConnected), plan->map);
             if (DungeonRun::LeadBackWhilePaused(run, back, dt))
                 BaselineOrders(rec);
         }
         else if (run.ceilingPaused && lead && lead->GetMapId() == plan->map)
         {
             if (DungeonRun::CeilingFightOverWhilePaused(run, PartyInCombat(rec), dt))
+                BaselineOrders(rec);
+        }
+        else if (run.leadOffFloorPaused && lead && lead->IsInWorld() && !lead->IsBeingTeleported() &&
+                 lead->GetMapId() == plan->map)
+        {
+            LeadFloorNow const now = ReadLeadFloorNow(lead);
+            if (DungeonRun::LeadOffFloorBackWhilePaused(run, now.inWorld, now.alive, now.offFloor, now.floorUnread,
+                    now.z, now.floorZ, dt))
                 BaselineOrders(rec);
         }
         else if (DungeonRun::RenamePauseToLeadOffMap(run, lead != nullptr, lead && lead->IsInWorld(),
@@ -2347,9 +2373,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // The leader is not in the world (between maps, logged out): the run waits, and goes on by itself once it is back (LeadBackWhilePaused). A DEAD lead bot
     // on the plan's map is not off it (#313): it is a corpse or a ghost there until its corpse run or the run's revive brings it back, and PauseLeadOffMap
     // left a Ragefire Chasm run stopped for the rest of its budget when the tank died at leg 8 step 76. A dead lead on ANOTHER map (it left the instance
-    // and died out there) is off the map like a living one (LeadCountsOffMap), as is a lead mid-teleport.
-    if (DungeonRun::LeadCountsOffMap(lead != nullptr, lead && lead->IsInWorld(), lead && lead->IsAlive(), lead && lead->IsBeingTeleported(),
-            lead ? lead->GetMapId() : 0u, plan->map))
+    // and died out there) is off the map like a living one (LeadCountsOffMap). A LIVING lead bot mid-teleport or not yet in the world on its way to the
+    // plan's map is no more off it (#1265): its teleport destination (or last map) is the plan's map, so the tick waits it out with the unreadable bound;
+    // a teleport to another map pauses as before.
+    if (DungeonRun::LeadCountsOffMap(leadConnected != nullptr, leadConnected && leadConnected->IsInWorld(), leadConnected && leadConnected->IsAlive(),
+            leadConnected && leadConnected->IsBeingTeleported(), leadConnected ? leadConnected->GetMapId() : 0u,
+            LeadTravelMap(leadConnected), plan->map))
     {
         rec.leadWatch.unreadableMs = 0;
         DungeonRun::PauseLeadOffMap(run, plan->map);
@@ -2357,10 +2386,11 @@ void TickRun(RunRec& rec, uint32 nowMs)
         Observe(rec, nowMs, nullptr);
         return;
     }
-    // What the dead-lead rule costs a tick: a release or a resurrection takes the lead out of the world (InWorldPlayer, TbRunFacts.cpp) and no facts can be
-    // read. On the plan's map that is not a pause: the run waits for the next tick, when the ghost stands again and its death is what the policy sees. A
-    // dead lead AWAY from the plan's map is an off-map pause (LeadCountsOffMap), so an unreadable tick of it pauses as it always has.
-    bool const leadDeadOnPlan = lead && !lead->IsAlive() && lead->GetMapId() == plan->map;
+    // What the lead wait costs a tick: a release, a resurrection or a teleport takes the lead out of the world (InWorldPlayer, TbRunFacts.cpp) or leaves
+    // it mid-teleport and no facts can be read. On the plan's map that is not a pause: the run waits for the next tick, when the lead stands again and
+    // the policy sees it. A lead AWAY from the plan's map is an off-map pause (LeadCountsOffMap), so an unreadable tick of it pauses as it always has.
+    bool const leadUnreadableOnPlan = leadConnected && (!leadConnected->IsInWorld() || leadConnected->IsBeingTeleported()) &&
+        LeadTravelMap(leadConnected) == plan->map;
     std::string who, verb;
     if (playerLed)
         NotePlayerOrders(rec);
@@ -2380,7 +2410,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
 
     // Player-led: where the player stands picks the step before its facts are read (PlayerLed::Pick); the anchor is what Tick reads too.
     PlayerLed::Anchor anchor;
-    if (playerLed)
+    if (playerLed && lead)
         anchor = PlayerLedPick(rec, lead);
 
     // A pull step none of whose members the unit rows matched to a spawn of this map is skipped as not cleared, never guessed (spec 5.3 "Pack lookup").
@@ -2419,11 +2449,12 @@ void TickRun(RunRec& rec, uint32 nowMs)
     DungeonRun::Facts facts;
     if (!ReadFacts(rec, nowMs, facts))
     {
-        if (leadDeadOnPlan)
+        if (leadUnreadableOnPlan)
         {
-            // #313: its release or resurrection teleport on the plan's map, one or two ticks. No pause: the next tick reads the ghost.
-            // #805: but not for ever. A dead lead that stays out of the world or mid-teleport (a release or a resurrection that never lands) left the tick
-            // with nothing to read, no event and no pause, for as long as it lasted: kLeadUnreadableMaxMs of it pauses the run with the reason.
+            // #313/#1265: a dead lead's release or resurrection teleport, or a living lead's teleport on the plan's map, one or two ticks. No pause: the
+            // next tick reads the lead. #805: but not for ever. A lead that stays out of the world or mid-teleport (a release, a resurrection or a teleport
+            // that never lands) left the tick with nothing to read, no event and no pause, for as long as it lasted: kLeadUnreadableMaxMs of it pauses
+            // the run with the reason.
             if (stoppolicy::LeadUnreadableTick(rec.leadWatch, dt) == stoppolicy::LeadVerdict::PauseUnreadable)
             {
                 DungeonRun::Pause(run, stoppolicy::UnreadableLeadNote(rec.leaderName, rec.leadWatch.unreadableMs));

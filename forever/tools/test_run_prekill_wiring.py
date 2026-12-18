@@ -158,7 +158,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("if (creature->IsInCombat())", body)
         self.assertIn("++skippedCombat;", body)
         self.assertIn("skipped: in combat %u", body)
-        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;", body)
+        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;", body)
         # A whole encounter with a member in the fight is left alone too.
         self.assertIn("if (member->IsAlive() && member->IsInCombat())", body)
         # The claim reads the earlier rounds took (tap list, threat list) are gone with the simpler rule.
@@ -189,7 +189,7 @@ class RunPrekillWiring(unittest.TestCase):
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
         self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, pool stand-ins %u, pooled out %u, already dead %u", body)
-        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut", body)
+        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
 
     def test_it_loads_the_grids_of_its_missing_targets(self):
         body = prekill_body()
@@ -397,7 +397,7 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("creature->IsDungeonBoss() || creature->isWorldBoss()", body)
         self.assertIn("++raidBoss;", body)
         self.assertIn("raid boss %u", body)
-        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun + pooledOut", body)
+        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
         # The kill loop leaves a boss the selection could not read (not loaded then) alone, and expands no row to an
         # encounter on a raid: that expansion could take a boss.
         self.assertIn("if (raid && bossOf(spawnId, target.entry))", body)
@@ -468,6 +468,22 @@ class RunPrekillWiring(unittest.TestCase):
             self.assertIn("doors opened", manual)
             self.assertIn("door rows skipped", manual)
             self.assertIn("key item or a lock skill", manual)
+
+    def test_the_grids_and_the_pool_stand_ins_are_read(self):
+        body = prekill_body()
+        # The grids of every row the command reads (the rows before the start it may kill and the rows after it that
+        # protect them) are loaded before the selection: an encounter is read from the loaded creature, and a pack the
+        # instance never loaded is killed instead of left for the run. The reply counts them.
+        self.assertIn("PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep)", body)
+        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
+        self.assertLess(body.index("PrekillGridsToLoad("), body.index("SelectPrekillTargets("))
+        self.assertIn("grids loaded", body)
+        # A row bound to a pool alternate the pool did not pick kills the live member of that pool at its point, or
+        # counts it pooled out; a protected one is kept for the run.
+        self.assertIn("PrekillPoolStandIn(data->poolId", body)
+        self.assertIn("pool stand-ins", body)
+        self.assertIn("pooled out", body)
+        self.assertLess(body.index("PrekillPoolStandIn("), body.index("Unit::Kill(standIn, standIn, false)"))
 
 
 if __name__ == "__main__":

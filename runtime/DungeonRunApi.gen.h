@@ -31,6 +31,8 @@ void ForgetLootAhead(Run& r);
 
 void Pause(Run& r, const std::string& why);
 
+bool StealthBaitRow(const PlanStep* s);
+
 void ResetStep(Run& r);
 
 std::string WipeCounts(const Run& r);
@@ -110,9 +112,13 @@ bool BackOffSkipAllowed(const Run& r);
 
 bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_t dt);
 
+bool LeadOffFloorBackWhilePaused(Run& r, bool inWorld, bool leadAlive, bool offFloor, bool floorUnread,
+    float leadZ, float leadFloorZ, std::uint32_t dt);
+
 void PauseLeadOffMap(Run& r, unsigned planMap);
 
-bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
+bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t teleportMap,
+    std::uint32_t planMap);
 
 bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
 
@@ -190,6 +196,10 @@ bool StandTankHoldKeeps(const Run& r);
 std::uint32_t StandHoldWalkToken(const Run& r);
 
 bool StandHoldWalkLive(const Run& r, std::uint32_t token);
+
+std::uint32_t StandHoldRecallToken(const Run& r);
+
+bool StandHoldRecallLive(const Run& r, std::uint32_t token);
 
 bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
 
