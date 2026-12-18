@@ -32,6 +32,18 @@ int main()
     // Wand Shoot spell id on ForeverCore (ClassicAutoShot::WandShootSpellId).
     CHECK(WAND_SHOOT_SPELL_ID == 5019);
 
+    // ClassicAutoShot wind-up gate: the core refuses a Shoot (5019) probe with
+    // DONT_REPORT until the repeat runs behind 500 ms of standing still, and
+    // prepare queues the repeat anyway. Accept only DONT_REPORT for Shoot with
+    // a usable wand and the auto-repeat attribute; every other answer blocks.
+    CHECK(WandShootStartAccepted(5019, true, true, true));
+    CHECK(!WandShootStartAccepted(5019, false, true, true));   // no/broken wand
+    CHECK(!WandShootStartAccepted(5019, true, false, true));   // not auto-repeat
+    CHECK(!WandShootStartAccepted(5019, true, true, false));   // NOT_READY, IMMUNE...
+    CHECK(!WandShootStartAccepted(75, true, true, true));      // not wand Shoot
+    CHECK(!WandShootStartAccepted(5018, true, true, true));
+    CHECK(!WandShootStartAccepted(0, true, true, true));
+
     // ForeverCore: a castable or GCD-only spell does NOT require stopping
     // the wand first (the spell interrupts the wand itself, and wand shots
     // place no GCD). A blocked spell does not stop it either; no wand, no stop.
@@ -258,12 +270,17 @@ int main()
     CHECK(!FinishWithWand(true, 41, 40, 1));
     // Only mana-costing damage spells yield to the wand: heals, shields,
     // buffs and crowd control stay at their priority, and either wand rule
-    // is enough.
-    CHECK(WandSuppressesNuke(true, false, true));
-    CHECK(WandSuppressesNuke(false, true, true));
-    CHECK(WandSuppressesNuke(true, true, true));
-    CHECK(!WandSuppressesNuke(true, true, false));
-    CHECK(!WandSuppressesNuke(false, false, true));
+    // is enough - but only while Shoot can actually start.
+    CHECK(WandSuppressesNuke(true, false, true, true));
+    CHECK(WandSuppressesNuke(false, true, true, true));
+    CHECK(WandSuppressesNuke(true, true, true, true));
+    CHECK(!WandSuppressesNuke(true, true, false, true));
+    CHECK(!WandSuppressesNuke(false, false, true, true));
+    // Shoot impossible (no wand/target/LOS, core refusal): fall back to the nuke.
+    CHECK(!WandSuppressesNuke(true, false, true, false));
+    CHECK(!WandSuppressesNuke(false, true, true, false));
+    CHECK(!WandSuppressesNuke(true, true, true, false));
+    CHECK(!WandSuppressesNuke(false, false, false, false));
     // A grouped healer's wand sleeps one react delay, not swing + GCD.
     CHECK(ShootSleepMs(true, true, 3000, 100) == 100);
     CHECK(ShootSleepMs(true, false, 3000, 100) == 3000);

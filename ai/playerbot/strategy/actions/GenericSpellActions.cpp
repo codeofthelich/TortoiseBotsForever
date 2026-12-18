@@ -1244,11 +1244,11 @@ bool CastShootAction::isPossible()
 {
     // Check if the bot has a ranged weapon equipped and has ammo
     UpdateWeaponInfo();
-    if (rangedWeapon && !needsAmmo)
+    if (rangedWeapon && !needsAmmo && !rangedWeapon->IsBroken())
     {
         // Check if the target exist and it can be shot
         Unit* target = GetTarget();
-        if (target && sServerFacade.IsWithinLOSInMap(bot, target))
+        if (target && target->IsAlive() && sServerFacade.IsWithinLOSInMap(bot, target))
         {
             return CastSpellAction::isPossible();
         }
@@ -1289,7 +1289,7 @@ bool CastShootAction::Execute(Event& event)
     bool succeeded = false;
 
     UpdateWeaponInfo();
-    if (rangedWeapon && !needsAmmo)
+    if (rangedWeapon && !needsAmmo && !rangedWeapon->IsBroken())
     {
         // Prevent calling the shoot spell when already active on the same target; cancel a mismatched repeat.
         Spell* autoRepeatSpell = ai->GetBot()->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);

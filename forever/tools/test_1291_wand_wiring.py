@@ -27,6 +27,7 @@ SHADOW_STRATEGY = (STRATEGY / "priest/ShadowPriestStrategy.cpp").read_text()
 MAGE_STRATEGY = (STRATEGY / "mage/MageStrategy.cpp").read_text()
 WARLOCK_STRATEGY = (STRATEGY / "warlock/WarlockStrategy.cpp").read_text()
 SPELL_ACTIONS = (STRATEGY / "actions/GenericSpellActions.cpp").read_text()
+AI_SPELLS = (ROOT / "ai/playerbot/PlayerbotAISpells.cpp").read_text()
 PRIEST_ACTIONS = (STRATEGY / "priest/PriestActions.cpp").read_text()
 PRIEST_TRIGGERS = (STRATEGY / "priest/PriestTriggers.cpp").read_text()
 CONFIG_CPP = (ROOT / "ai/playerbot/PlayerbotAIConfig.cpp").read_text()
@@ -90,8 +91,9 @@ class WandWiringTest(unittest.TestCase):
         fn = body(CLASS_STRATEGY, "float WandManaMultiplier::GetValue(Action* action)")
         for needle in ("IsWandCasterClass", "HasWandEquipped", "WandLowMana(", "FinishWithWand(",
                        "ManaDamageSpell(", "CastHealingSpellAction", "CastShootAction",
-                       "WandSuppressesNuke("):
+                       'GetAction("shoot")', "IsPossible()", "WandSuppressesNuke("):
             self.assertIn(needle, fn)
+        self.assertIn("WandSuppressesNuke(lowMana, finish, true, shootPossible)", fn)
         self.assertIn("SPELL_EFFECT_SCHOOL_DAMAGE", CLASS_STRATEGY)
         self.assertIn("SPELL_AURA_PERIODIC_DAMAGE", CLASS_STRATEGY)
         self.assertIn("ClassStrategy::InitCombatMultipliers(multipliers);", PRIEST_STRATEGY)
@@ -101,6 +103,26 @@ class WandWiringTest(unittest.TestCase):
         self.assertIn("gate.noMana = WandLowMana(", gate)
         self.assertIn("sPlayerbotAIConfig.healerWandManaPct", gate)
         self.assertNotIn("< 5", gate)
+
+    def test_wand_shoot_start_accepts_windup_gate(self):
+        self.assertIn("bool WandShootStartAccepted(", WAND_POLICY)
+        self.assertIn('#include "playerbot/WandPolicy.h"', AI_SPELLS)
+        probe = body(AI_SPELLS, "bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMask, bool checkHasSpell, Item* itemTarget, bool ignoreRange, bool ignoreInCombat, bool ignoreMount, SpellCastResult* checkResult)")
+        self.assertIn("WandShootStartAccepted(spellid, HasUsableWand(bot), spellInfo->IsAutoRepeatRangedSpell(),", probe)
+        self.assertIn("result == SPELL_FAILED_DONT_REPORT", probe)
+        cast = body(AI_SPELLS, "bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool waitForSpell, uint32* outSpellDuration)")
+        self.assertIn("bool const wandShootQueued =", cast)
+        self.assertIn("WandShootStartAccepted(spellId, HasUsableWand(bot), pSpellInfo->IsAutoRepeatRangedSpell(),", cast)
+        self.assertIn("CURRENT_AUTOREPEAT_SPELL", cast)
+        self.assertIn("if (spellSuccess != SPELL_CAST_OK && !wandShootQueued)", cast)
+        self.assertIn("if (!wandShootQueued)\n        NoteSpellGlobalCooldown(pSpellInfo);", cast)
+        self.assertIn("ITEM_SUBCLASS_WEAPON_WAND", AI_SPELLS)
+        self.assertIn("IsBroken()", AI_SPELLS)
+        shoot_possible = body(SPELL_ACTIONS, "bool CastShootAction::isPossible()")
+        shoot_execute = body(SPELL_ACTIONS, "bool CastShootAction::Execute(Event& event)")
+        self.assertIn("!rangedWeapon->IsBroken()", shoot_possible)
+        self.assertIn("!rangedWeapon->IsBroken()", shoot_execute)
+        self.assertIn("target->IsAlive()", shoot_possible)
 
     def test_wand_detected_by_verified_spell_id(self):
         self.assertIn("WAND_SHOOT_SPELL_ID = 5019", WAND_POLICY)

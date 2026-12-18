@@ -35,6 +35,26 @@ namespace ai
     // Wand Shoot spell on ForeverCore (ClassicAutoShot.h:39).
     constexpr std::uint32_t WAND_SHOOT_SPELL_ID = 5019;
 
+    // ForeverCore's Classic 1.60 wand wind-up refuses the first Shoot (5019)
+    // probe: Spell::CheckCast answers SPELL_FAILED_DONT_REPORT while the
+    // ranged swing timer is not ready (Spells/Spell.cpp:6123-6124) and until
+    // the repeat itself is running behind 500 ms of standing still
+    // (Spells/Spell.cpp:6128-6129, Entities/Unit/Unit.cpp:3594-3606:
+    // IsClassicAutoShotWindupDone is false whenever CURRENT_AUTOREPEAT_SPELL
+    // is not 5019). Spell::prepare still installs the repeat before returning
+    // that result (Spells/Spell.cpp:3598-3601), starts the wind-up
+    // (Entities/Unit/Unit.cpp:3493-3501), and finish() keeps the repeat in
+    // SPELL_STATE_IDLE (Spells/Spell.cpp:4488-4490) so
+    // Unit::_UpdateAutoRepeatSpell fires it once the wind-up elapses
+    // (Entities/Unit/Unit.cpp:3377-3410). DONT_REPORT for a usable wand is
+    // therefore the normal "Shoot started" answer, not a refusal; any other
+    // result (or a missing/broken wand) still blocks.
+    inline bool WandShootStartAccepted(std::uint32_t spellId, bool wandUsable,
+        bool autoRepeatRangedSpell, bool resultDontReport)
+    {
+        return spellId == WAND_SHOOT_SPELL_ID && wandUsable && autoRepeatRangedSpell && resultDontReport;
+    }
+
     // How a spell probe (PlayerbotAI::CanCastSpell with its result) came out.
     enum class WandSpellProbe
     {
@@ -281,10 +301,11 @@ namespace ai
     }
 
     // A mana-costing damage spell yields to the wand while either wand rule
-    // owns the fight; heals, shields, buffs and crowd control do not.
-    inline bool WandSuppressesNuke(bool lowMana, bool finishWithWand, bool manaCostingDamageSpell)
+    // owns the fight and the wand can actually start a shot; heals, shields,
+    // buffs and crowd control do not.
+    inline bool WandSuppressesNuke(bool lowMana, bool finishWithWand, bool manaCostingDamageSpell, bool shootPossible)
     {
-        return manaCostingDamageSpell && (lowMana || finishWithWand);
+        return manaCostingDamageSpell && shootPossible && (lowMana || finishWithWand);
     }
 
     // AiPlayerbot.AirborneWandYieldsToNukes: a boss's "airborne -> shoot" row (Onyxia P2) sits at ACTION_HIGH; a

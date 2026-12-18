@@ -58,7 +58,12 @@ float WandManaMultiplier::GetValue(Action* action)
         if (target && target != current)
             return 1.0f;
     }
-    return WandSuppressesNuke(lowMana, finish, true) ? 0.0f : 1.0f;
+    // A wand that cannot start Shoot (no usable target, line of sight, range
+    // or a core cast gate) must not veto the nuke: otherwise the caster stands
+    // idle with every damage option multiplied to zero.
+    Action* const shoot = ai->GetAiObjectContext()->GetAction("shoot");
+    bool const shootPossible = shoot && shoot->IsPossible();
+    return WandSuppressesNuke(lowMana, finish, true, shootPossible) ? 0.0f : 1.0f;
 }
 
 
