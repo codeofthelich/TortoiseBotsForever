@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: kroldok_stronghold
+map: 3039
+dungeon: Krol'dok Stronghold
+order: 8
+reference_order: 11
+level: 45
+proof: full run
+proof_date: 2026-12-14
+players_blurb: "The proven route, six legs, 63 pulls, six bosses and the level-45 proof's limits."
+guide_blurb: "the six legs, 63 pulls and six bosses, proven at level 45"
+reference_bosses: "Slavecrusher Grox (258966), Twilight Commander Zarmok (258972), Nar'gurk (258964), War Handler Ashka (259281, with Snarlfang 259283 and Terrorhowl 259285 as first adds), Bossman Toof (264773), Overlord Mugg (258968)"
 ---
 
 # Krol'dok Stronghold Guide

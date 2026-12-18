@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: blackfathom_deeps
+map: 48
+dungeon: Blackfathom Deeps
+order: 12
+reference_order: 4
+level: 26
+proof: full run
+proof_date: 2026-12-15
+proof_note: "Old Serra'kis left alone"
+players_blurb: "The proven route, its seven legs, 142 pulls, five bosses, the shrine event and the level-26 proof's known gaps and limits."
+guide_blurb: "the seven legs, 142 pulls, five bosses and the shrine event, proven at level 26"
 ---
 
 # Blackfathom Deeps Guide

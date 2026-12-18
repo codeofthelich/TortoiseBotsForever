@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: zulfarrak
+map: 209
+dungeon: Zul'Farrak
+order: 6
+reference_order: 30
+level: 48
+proof: full run
+proof_date: 2026-12-10
+proof_note: "Gahz'rilla waived"
+players_blurb: "The proven route, seven bosses, the pyramid event and the level-48 proof's limits."
+guide_blurb: "the ten areas, seven bosses and the pyramid event, proven at level 48"
 ---
 
 # Zul'Farrak Guide
