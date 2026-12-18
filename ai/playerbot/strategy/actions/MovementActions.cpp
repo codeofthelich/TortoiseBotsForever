@@ -944,51 +944,6 @@ bool BuildNavMeshRoute(WorldObject* source, WorldPosition const& start, WorldPos
     return true;
 }
 
-bool ai::PetWaterLiquidRouteCheck(WorldObject const* source, Movement::PointsArray const& path, bool waterPolys)
-{
-    (void)waterPolys;
-    // The core calls WaterRouteAdjust only for a multi-polygon navmesh route whose polygon list crosses water; a pet
-    // following its owner in open water often produces a 2-point route on one water polygon (or a straight shortcut),
-    // which skipped the lowering and made the pet rise and bob at the surface. This hook sees every path, so lower
-    // the pet's water points here too. Returning false keeps the core's route choice (no avoid-liquid search).
-    if (!source || path.size() < 2 || !dynamic_cast<Pet const*>(source))
-        return false;
-    Pet* const pet = const_cast<Pet*>(dynamic_cast<Pet const*>(source));
-    Movement::PointsArray& adjusted = const_cast<Movement::PointsArray&>(path);
-    // A pet still on dry land following its owner into the water gets a straight two-point shortcut: the owner slot
-    // is under the water surface, so the core's forced destination sees the mesh route end over a yard off and
-    // replaces it with a line through the bank. Rebuild the mesh route so the pet walks to the shore and swims in.
-    if (adjusted.size() == 2)
-    {
-        Map* const map = pet->FindMap();
-        TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
-        float level = 0.0f, floorZ = 0.0f;
-        if (terrain &&
-            !SwimLiquidRead(terrain, pet->GetPositionX(), pet->GetPositionY(), pet->GetPositionZ(),
-                pet->GetCollisionHeight(), level, floorZ) &&
-            SwimLiquidRead(terrain, adjusted.back().x, adjusted.back().y, adjusted.back().z,
-                pet->GetCollisionHeight(), level, floorZ))
-        {
-            WorldPosition const start(pet->GetMapId(), pet->GetPositionX(), pet->GetPositionY(), pet->GetPositionZ());
-            WorldPosition const target(pet->GetMapId(), adjusted.back().x, adjusted.back().y, adjusted.back().z);
-            std::vector<WorldPosition> meshRoute;
-            if (BuildNavMeshRoute(pet, start, target,
-                    NAV_GROUND | NAV_GROUND_STEEP | NAV_WATER | NAV_MAGMA_SLIME | NAV_ROAD, meshRoute) &&
-                meshRoute.size() >= 2)
-            {
-                adjusted.clear();
-                adjusted.reserve(meshRoute.size());
-                for (WorldPosition const& p : meshRoute)
-                    adjusted.push_back(G3D::Vector3(p.getX(), p.getY(), p.getZ()));
-            }
-        }
-    }
-    G3D::Vector3 const start = adjusted.front();
-    ai::AdjustPetWaterRoute(source, adjusted);
-    adjusted.front() = start;
-    return false;
-}
-
 // The bot's core movement flags and speed follow its swim state: SetSwim broadcasts the swim start/stop to nearby
 // clients, the way a client would for a player entering water.
 void SetBotSwimState(Player* bot, bool swim)
@@ -2303,25 +2258,32 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             path.insert(path.begin() + 1, shore);
     }
 
-    // Lower deep open water route points to the swim z and mark them (walk/swim legs are split below).
-    std::vector<bool> swimPoint = LowerSwimPathForBot(bot, path);
-    AddSwimExitPoints(bot, path, swimPoint);
-    if (SwimExitClimbTooSteep(path, swimPoint))
+    // Lower deep open water route points to the swim z and mark them (walk/swim legs are split below). Open world
+    // always swims; inside a dungeon or raid the DungeonRunSwim knob (or a plan-flagged map) decides.
+    bool const swimEnabled = !bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid() ||
+        ai::DungeonRunSwimOn(bot->GetMapId());
+    std::vector<bool> swimPoint(path.size(), false);
+    if (swimEnabled)
     {
-        WorldPosition const target = path.back();
-        std::vector<WorldPosition> steepFree;
-        if (FindSteepFreePath(bot, target, steepFree))
+        swimPoint = LowerSwimPathForBot(bot, path);
+        AddSwimExitPoints(bot, path, swimPoint);
+        if (SwimExitClimbTooSteep(path, swimPoint))
         {
-            std::vector<bool> steepFreeSwim = LowerSwimPathForBot(bot, steepFree);
-            AddSwimExitPoints(bot, steepFree, steepFreeSwim);
-            if (!SwimExitClimbTooSteep(steepFree, steepFreeSwim))
+            WorldPosition const target = path.back();
+            std::vector<WorldPosition> steepFree;
+            if (FindSteepFreePath(bot, target, steepFree))
             {
-                path = std::move(steepFree);
-                swimPoint = std::move(steepFreeSwim);
+                std::vector<bool> steepFreeSwim = LowerSwimPathForBot(bot, steepFree);
+                AddSwimExitPoints(bot, steepFree, steepFreeSwim);
+                if (!SwimExitClimbTooSteep(steepFree, steepFreeSwim))
+                {
+                    path = std::move(steepFree);
+                    swimPoint = std::move(steepFreeSwim);
+                }
             }
         }
+        AddSwimEntryPoints(bot, path, swimPoint);
     }
-    AddSwimEntryPoints(bot, path, swimPoint);
     std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
     float size = WorldPosition().GetPathLength(path);
 

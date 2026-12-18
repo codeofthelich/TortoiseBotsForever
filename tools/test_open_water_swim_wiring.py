@@ -33,13 +33,15 @@ class OpenWaterSwimWiring(unittest.TestCase):
         self.assertIn("if (path[i].distance(splineStart) < 0.6f)\n        {\n            if (i > 0)\n                path.erase(path.begin(), path.begin() + i);\n            break;\n        }", dispatch)
         self.assertIn("path.front() = splineStart;\n    while (path.size() > 1 && path[1].distance(splineStart) < 0.6f)\n        path.erase(path.begin() + 1);", dispatch)
         self.assertLess(dispatch.index("path.front() = splineStart;"),
-                        dispatch.index("std::vector<bool> swimPoint = LowerSwimPathForBot(bot, path);"))
-        lower = dispatch.index("std::vector<bool> swimPoint = LowerSwimPathForBot(bot, path);")
+                        dispatch.index("swimPoint = LowerSwimPathForBot(bot, path);"))
+        lower = dispatch.index("swimPoint = LowerSwimPathForBot(bot, path);")
         build = dispatch.index("std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);")
         split = dispatch.index("ai::BotSwimPolicy::RouteLeg leg = ai::BotSwimPolicy::FirstRouteLeg(swimPoint);")
-        smooth = dispatch.index("SmoothGroundPathTurns(bot, pointPath, legSpeed);")
+        smooth = dispatch.index("SmoothGroundPathTurns(bot, pointPath);")
         state = dispatch.index("SetBotSwimState(bot, swimLeg);")
         launch = dispatch.index("init.Launch();")
+        self.assertIn("ai::DungeonRunSwimOn(bot->GetMapId())", dispatch)
+        self.assertIn("if (swimEnabled)\n    {\n        swimPoint = LowerSwimPathForBot(bot, path);", dispatch)
         self.assertLess(lower, build)
         self.assertLess(build, split)
         self.assertLess(split, smooth)
@@ -66,11 +68,11 @@ class OpenWaterSwimWiring(unittest.TestCase):
         self.assertNotIn("ABOVE_WATER", water)
         # A swim leg swims straight: the drift and the rounded corners are for walk legs only.
         dispatch = body(MOVES, "bool MovementAction::DispatchMovement(", "\nbool ai::BotLiquidRead(")
-        self.assertIn("if (!swimLeg)\n        SmoothGroundPathTurns(bot, pointPath, legSpeed);", dispatch)
+        self.assertIn("if (!swimLeg)\n        SmoothGroundPathTurns(bot, pointPath);", dispatch)
 
     def test_swim_leg_exits_where_the_feet_reach_the_bank(self):
         dispatch = body(MOVES, "bool MovementAction::DispatchMovement(", "\nbool ai::BotLiquidRead(")
-        self.assertIn("std::vector<bool> swimPoint = LowerSwimPathForBot(bot, path);\n    AddSwimExitPoints(bot, path, swimPoint);", dispatch)
+        self.assertIn("swimPoint = LowerSwimPathForBot(bot, path);\n        AddSwimExitPoints(bot, path, swimPoint);", dispatch)
         exits = body(MOVES, "void AddSwimExitPoints(", "\n// A rounded-corner point")
         self.assertIn("if (!swimPoint[i] || swimPoint[i + 1])", exits)
         self.assertIn("float const probeZ = level - 0.05f;", exits)
@@ -87,7 +89,7 @@ class OpenWaterSwimWiring(unittest.TestCase):
         finder = body(MOVES, "bool FindSteepFreePath(", "\n// A rounded-corner point")
         self.assertIn("BuildNavMeshRoute(bot, start, target, NAV_GROUND | NAV_WATER | NAV_ROAD, out);", finder)
         self.assertNotIn("NAV_GROUND_STEEP", finder)
-        route = body(MOVES, "bool BuildNavMeshRoute(", "\nbool ai::PetWaterLiquidRouteCheck(")
+        route = body(MOVES, "bool BuildNavMeshRoute(", "\n// The bot's core movement flags")
         self.assertIn("query->findPath(startRef, endRef, startNearest, endNearest, &filter, polys, &polyCount,", route)
         self.assertIn("query->findStraightPath(startNearest, endNearest, polys, polyCount, straight, nullptr, nullptr,", route)
         dispatch = body(MOVES, "bool MovementAction::DispatchMovement(", "\nbool ai::BotLiquidRead(")
@@ -110,16 +112,17 @@ class OpenWaterSwimWiring(unittest.TestCase):
         self.assertIn("void MovementAction::UpdateMovementState()\n{\n    ai::UpdateBotSwimmingState(ai, bot);\n}", MOVES)
 
     def test_water_turns_validate_swim_points_on_the_water_mesh(self):
-        point = body(MOVES, "bool PathTurnPointOnMesh(", "\n// Adds subtle natural")
+        point = body(MOVES, "bool PathTurnPointOnMesh(", "\n// Two on-mesh endpoints")
         self.assertIn("SwimWaterAt(terrain, point.x, point.y, point.z, bot->GetCollisionHeight(), level, floorZ)", point)
-        self.assertIn("probe.ClosestCorrectPoint(swim ? 1.0f : 0.7f, swim ? 3.0f : 1.2f, bot->GetInstanceId(), swim)", point)
+        self.assertIn("probe.ClosestCorrectPoint(swim ? 1.0f : 0.7f, swim ? 3.0f : 1.2f, bot->GetInstanceId(), swim,", point)
+        self.assertIn("swim ? 0 : (NAV_GROUND | NAV_ROAD)", point)
         self.assertIn("point.z = BotSwimPolicy::SwimZ(level, bot->GetCollisionHeight());", point)
         smooth = body(MOVES, "void SmoothGroundPathTurns(", "\nbool MovementAction::isPossible()")
         self.assertNotIn("bot->IsInWater()", smooth)
         self.assertNotIn("MOVEMENTFLAG_SWIMMING", smooth)
-        self.assertIn("bool ClosestCorrectPoint(float maxRange, float maxHeight = 5.0f, uint32 instanceId = 0, bool includeWater = false);", WORLDPOS_H)
+        self.assertIn("bool ClosestCorrectPoint(float maxRange, float maxHeight = 5.0f, uint32 instanceId = 0, bool includeWater = false, uint16 includeFlagsOverride = 0);", WORLDPOS_H)
         query = body(WORLDPOS, "bool WorldPosition::ClosestCorrectPoint(", "\nbool WorldPosition::GetReachableRandomPointOnGround(")
-        self.assertIn("uint16 const includeFlags = includeWater ? NAV_WATER : NAV_GROUND;", query)
+        self.assertIn("includeFlagsOverride ? includeFlagsOverride : (includeWater ? NAV_WATER : NAV_GROUND)", query)
         self.assertIn("includeWater ? 0 : NAV_WATER", query)
 
     def test_policy_has_route_leg_split(self):
@@ -138,21 +141,12 @@ class OpenWaterSwimWiring(unittest.TestCase):
         self.assertIn("BotSwimPolicy::SwimZ(level, petHeight)", pet)
         self.assertIn("p.z = swimZ;", pet)
         self.assertIn("PathGenerator::SetWaterRouteAdjust(&ai::AdjustPetWaterRoute);", TB_SCRIPTS)
-        # WaterRouteAdjust is skipped for a single-water-polygon or shortcut route, so the water lowering also rides
-        # the LiquidRouteCheck hook (called for every route; it always returns false, changing no route choice).
-        self.assertIn("bool PetWaterLiquidRouteCheck(WorldObject const* source, Movement::PointsArray const& path, bool waterPolys);", PET_SWIM_H)
-        self.assertIn("PathGenerator::SetLiquidRouteCheck(&ai::PetWaterLiquidRouteCheck);", TB_SCRIPTS)
-        checker = body(MOVES, "bool ai::PetWaterLiquidRouteCheck(", "\n// The bot's core movement flags")
-        self.assertIn("if (!source || path.size() < 2 || !dynamic_cast<Pet const*>(source))", checker)
-        self.assertIn("Movement::PointsArray& adjusted = const_cast<Movement::PointsArray&>(path);", checker)
-        self.assertIn("ai::AdjustPetWaterRoute(source, adjusted);", checker)
-        self.assertIn("adjusted.front() = start;\n    return false;", checker)
-        # A pet on dry land whose forced-destination shortcut ends in water gets its mesh route rebuilt.
-        self.assertIn("if (adjusted.size() == 2)", checker)
-        self.assertIn("SwimLiquidRead(terrain, adjusted.back().x, adjusted.back().y, adjusted.back().z,", checker)
-        self.assertIn("BuildNavMeshRoute(pet, start, target,", checker)
-        self.assertIn("NAV_GROUND | NAV_GROUND_STEEP | NAV_WATER | NAV_MAGMA_SLIME | NAV_ROAD, meshRoute)", checker)
-        route = body(MOVES, "bool BuildNavMeshRoute(", "\nbool ai::PetWaterLiquidRouteCheck(")
+        # The liquid-route predicate stays a pure question: rewriting a route there runs inside the core's path
+        # search on the map threads, so the pet lowering rides only the WaterRouteAdjust hook.
+        self.assertNotIn("PetWaterLiquidRouteCheck", PET_SWIM_H)
+        self.assertNotIn("SetLiquidRouteCheck", TB_SCRIPTS)
+        self.assertNotIn("ai::PetWaterLiquidRouteCheck", MOVES)
+        route = body(MOVES, "bool BuildNavMeshRoute(", "\n// The bot's core movement flags")
         self.assertIn("query->findPath(startRef, endRef, startNearest, endNearest, &filter, polys, &polyCount,", route)
         self.assertIn("query->findStraightPath(startNearest, endNearest, polys, polyCount, straight, nullptr, nullptr,", route)
 
@@ -176,7 +170,7 @@ class OpenWaterSwimWiring(unittest.TestCase):
         dispatch = body(MOVES, "bool MovementAction::DispatchMovement(", "\nbool ai::BotLiquidRead(")
         # Once, on the final route: after the steep-bank check and its replacement route, before the points are launched.
         self.assertEqual(dispatch.count("AddSwimEntryPoints("), 1)
-        self.assertIn("    }\n    AddSwimEntryPoints(bot, path, swimPoint);\n    std::vector<G3D::Vector3> pointPath", dispatch)
+        self.assertIn("AddSwimEntryPoints(bot, path, swimPoint);\n    }\n    std::vector<G3D::Vector3> pointPath", dispatch)
 
     def test_tiny_mode_switch_leg_takes_the_next_mode(self):
         # A first segment of a few centimetres that switches walking/swimming launched a spline that ended at once, re-dispatched
@@ -202,6 +196,8 @@ class OpenWaterSwimWiring(unittest.TestCase):
         due = body(TRAVEL, "bool MoveToTravelTargetAction::TravelLegChainDue(", "\nbool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")
         self.assertIn("if (bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING))\n        return ai::SwimExitTailDue(bot, lastMove.splineId);", due)
         self.assertIn("if (bot->IsInWater() || bot->IsUnderWater())\n        return false;", due)
+        # Wading (in water but not swimming) reaches the refuse above, never the swim-exit chain below it.
+        self.assertLess(due.index("if (bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING))"), due.index("if (bot->IsInWater() || bot->IsUnderWater())"))
         tail = body(MOVES, "bool ai::SwimExitTailDue(", "\nvoid ai::AdjustPetWaterRoute(")
         self.assertIn("!bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING)", tail)
         self.assertIn("spline.GetId() != ownSplineId", tail)

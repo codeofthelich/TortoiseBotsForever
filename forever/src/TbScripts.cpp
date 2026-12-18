@@ -432,7 +432,6 @@ public:
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         // Pet follow paths over navmesh water polygons swim at the pet's float depth instead of bobbing to the surface.
         PathGenerator::SetWaterRouteAdjust(&ai::AdjustPetWaterRoute);
-        PathGenerator::SetLiquidRouteCheck(&ai::PetWaterLiquidRouteCheck);
 #endif
         BotMgr::Instance().LoadConfig();
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1 && defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA

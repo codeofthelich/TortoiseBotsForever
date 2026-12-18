@@ -582,8 +582,6 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // The player's own way, his jumps included, and the catch-up that brings a bot beside him when it still cannot follow
     // (AiPlayerbot.FollowOwnerSteps, AiPlayerbot.CatchUpToOwner).
     UpdateOwnerSteps();
-    // Deep open water floats and toggles swimming state even while a core follow or chase spline is moving the bot.
-    ai::UpdateBotSwimmingState(this, bot);
 
     if(aiInternalUpdateDelay > elapsed)
     {
@@ -594,6 +592,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         aiInternalUpdateDelay = 0;
         isWaiting = false;
     }
+    // Deep open water floats and toggles swimming state even while a core follow or chase spline is moving the bot.
+    ai::UpdateBotSwimmingState(this, bot);
 
     // cancel logout in combat
     if (bot->GetSession()->isLogingOut())
