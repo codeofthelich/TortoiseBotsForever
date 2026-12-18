@@ -1498,6 +1498,11 @@ namespace ai
             if (AI_VALUE2(uint8, "health", "self target") > sPlayerbotAIConfig.almostFullHealth)
                 return false;
 
+            // Any action or hit cancels Cannibalize: in a fight it only costs the bot its turn (a tank stood
+            // channelling instead of holding threat), so it is a rest between pulls only.
+            if (bot->IsInCombat())
+                return false;
+
             std::list<ObjectGuid> corpses = context->GetValue<std::list<ObjectGuid> >("nearest corpses")->Get();
             for (std::list<ObjectGuid>::iterator i = corpses.begin(); i != corpses.end(); i++)
             {

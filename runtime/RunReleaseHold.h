@@ -69,9 +69,13 @@ inline AutoRelease Decide(BotActivity lease, bool heldByRun, bool crewHasLivingR
 // Redemption, four fill bots). It waits at its body only while a living group member on the map knows an out-of-combat
 // resurrection (the player or a bot healer); with none left (wipe, or nobody can) it releases and runs back to its corpse.
 // A player order (Release, Corpse run, a resurrection cast) still wins both ways.
-inline AutoRelease PlayerMasterInstanceRelease(bool livingRezzerOnMap)
+// #1296: nor while a living member on the map still fights. A release inside a dungeon revives at once (ForeverCore revives
+// every non-raid dungeon release, Player::RepopAtGraveyard), and a near teleport revives at the body before it moves the bot:
+// in Blackfathom Deeps the tank released three times in three minutes and died each time in the same fight (deaths=8).
+// It now waits for the fight to end (won or wiped), then revives at the entrance with nothing left to kill it.
+inline AutoRelease PlayerMasterInstanceRelease(bool livingRezzerOnMap, bool crewInCombat = false)
 {
-    return livingRezzerOnMap ? AutoRelease::Wait : AutoRelease::Release;
+    return livingRezzerOnMap || crewInCombat ? AutoRelease::Wait : AutoRelease::Release;
 }
 
 } // namespace RunReleaseHold

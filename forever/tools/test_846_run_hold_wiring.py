@@ -30,10 +30,12 @@ class PullWindowsReadPartyAdds(unittest.TestCase):
         scan = block(triggers, "bool PartyMemberAddHit(", "}  // namespace")
         # A live, in-combat, not crowd-controlled mob whose victim is a live group member on the bot's map, and
         # neither the bot nor the tank nor the puller.
-        self.assertIn('GetValue<std::list<ObjectGuid>>("attackers")', scan)
-        self.assertIn("IsCrowdControlled(ai, unit)", scan)
-        self.assertIn("GuidKeyCompat(victim->GetGUID()) == pullerKey", scan)
-        self.assertIn("member->GetGroup() != group", scan)
+        # #1296: read from each member's own attackers, pets included, so a mob on a pet or a held member counts.
+        self.assertIn("for (Unit* attacker : victim->getAttackers())", scan)
+        self.assertIn("IsCrowdControlled(ai, attacker)", scan)
+        self.assertIn("GuidKeyCompat(member->GetGUID()) != pullerKey", scan)
+        self.assertIn("for (Player* member : LiveGroupMembers(group))", scan)
+        self.assertIn("hitBy(member->GetPet())", scan)
         # Both fact structures get it.
         engage = block(triggers, "if (ai->HasEngagePullWindow())", "const char* reason = ai::EngageReleaseReason(facts);")
         self.assertIn("facts.partyMemberHit = PartyMemberAddHit(ai, bot, tank, ai->EngageRequesterGuid());", engage)

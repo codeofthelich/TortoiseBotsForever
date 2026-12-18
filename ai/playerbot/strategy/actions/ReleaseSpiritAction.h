@@ -14,6 +14,7 @@
 #include "ReviveFromCorpseAction.h"
 #include "MiscPackets.h"
 #include "SpellPackets.h"
+#include "MovementPackets.h"
 #include "SpellMgr.h"
 #include "InstanceScript.h"
 #include "Corpse.h"
@@ -103,6 +104,8 @@ namespace ai
                 WorldPackets::Misc::RepopRequest packet{ WorldPacket(CMSG_REPOP_REQUEST) };
                 session->HandleRepopRequest(packet);
                 released = bot->IsAlive() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
+                if (script)
+                    RelocateDungeonRevive(script->GetEntranceLocation());
             }
             else
                 released = RepopAtHomebind(bot);
@@ -110,6 +113,35 @@ namespace ai
                 script->SetTemporaryEntranceLocation(0);
             repopDoor_ = 0;
             return released;
+        }
+
+        // #1296: a dungeon release revives the bot at once (RepopAtGraveyard teleports with TELE_REVIVE_AT_TELEPORT), but live
+        // the bot stayed on its body, inside the pack that had killed it, and died again every few seconds (BFD, 2026-12-18). When
+        // the bot is alive, no teleport is under way and it is still away from the entrance, send it there with a plain teleport
+        // (the path `.tb tele` takes, which lands). The log line says which case it was.
+        void RelocateDungeonRevive(uint32 entranceId)
+        {
+            Map const* const map = bot->FindMap();
+            if (!entranceId || !map || !map->IsDungeon() || !bot->IsAlive())
+                return;
+            WorldSafeLocsEntry const* const loc = sObjectMgr->GetWorldSafeLoc(entranceId);
+            if (!loc || loc->Loc.GetMapId() != bot->GetMapId())
+                return;
+            float const distBefore = bot->GetDistance(loc->Loc);
+            uint32 const stateBefore = static_cast<uint32>(bot->GetTeleportState());
+            // The revive's own same-map teleport waits for the client's answer: give it now, as the bot session would on its tick.
+            if (bot->GetTeleportState() == TeleportState::WaitingForTeleportAck)
+            {
+                WorldPackets::Movement::MoveTeleportAck ack{ WorldPacket(CMSG_MOVE_TELEPORT_ACK) };
+                ack.MoverGUID = bot->GetGUID();
+                bot->GetSession()->HandleMoveTeleportAck(ack);
+            }
+            float const dist = bot->GetDistance(loc->Loc);
+            bool const relocate = dist >= 15.0f && !bot->IsBeingTeleported();
+            sLog.outString("[1296] dungeon-revive bot=%s entrance=%u dist=%.1f->%.1f tele-state=%u->%u relocate=%s", bot->GetName().c_str(),
+                entranceId, distBefore, dist, stateBefore, static_cast<uint32>(bot->GetTeleportState()), relocate ? "yes" : "no");
+            if (relocate)
+                bot->TeleportTo(loc->Loc);
         }
 
         // A dead, non-ghost player with a corpse on its own map cannot release (BuildPlayerRepop refuses it): wake it as bones.
@@ -291,7 +323,7 @@ namespace ai
                 return !ShouldHoldFreeDeathRelease();
 
             if (ai->HasActivePlayerMaster() && ai->GetGroupMaster()->GetMapId() == bot->GetMapId() && (bot->GetMap()->IsRaid() || bot->GetMap()->IsDungeon()))
-                return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter()) ==
+                return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter(), DungeonCrewInCombat()) ==
                     TortoiseBots::RunReleaseHold::AutoRelease::Release;
 
             if(sServerFacade.UnitIsDead(ai->GetGroupMaster()))
