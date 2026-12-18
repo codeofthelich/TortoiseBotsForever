@@ -25,6 +25,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 
 ## Shipped plans
 
+<!-- BEGIN generated: shipped-plans -->
 | Dungeon | Map | Plan | Bosses in plan order | Run status |
 | :--- | :---: | :--- | :--- | :--- |
 | Ragefire Chasm | 389 | `ragefire_chasm` | Oggleflint (11517), Taragaman the Hungerer (11520), Jergosh the Invoker (11518), Bazzalan (11519) | Mapped (not live-checked) |
@@ -57,6 +58,8 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Stratholme (undead side) | 329 | `stratholme_undead` | Magistrate Barthilas (10435), Nerub'enkan (10437), Maleki the Pallid (10438), Baroness Anastari (10436), Baron Rivendare (10440) | Draft (not live-checked) |
 | Scarlet Monastery (Cathedral) | 189 | `scarlet_cathedral` | High Inquisitor Fairbanks (4542) cannot be attacked in this world (his spawn flags hold him) and is waived; Mograine and Whitemane are the plan's event hold; the nave's packs that leg 0's route passes are pulled on the way in, one pack at a time | Draft (not live-checked) |
 | Zul'Farrak | 209 | `zulfarrak` | Antu'sul (8127), Theka the Martyr (7272), Hydromancer Velratha (7795), Gahz'rilla (7273), Witch Doctor Zum'rah (7271), Sandfury Executioner (7274), Shadowpriest Sezz'ziz (7275), Chief Ukorz Sandscalp (7267) | Proven: full run, level 48, 2026-12-10 (Gahz'rilla waived) |
+| Ruins of Lordaeron | 2999 | `ruins_of_lordaeron` | Witherfang (250483), The Baron (250660), Rath'mael (250657), The Abandoned (250631, event hold), Bjork (256097) | Draft (not live-checked) |
+<!-- END generated: shipped-plans -->
 
 A plan also carries its own walk points, pull groups, doors, loot, object use and waits. The [dungeon run leader](dungeon-run-leader.md) explains which steps the run can perform.
 
@@ -64,6 +67,7 @@ A plan also carries its own walk points, pull groups, doors, loot, object use an
 
 The same tables carry raid routes; a raid group runs one only with `AiPlayerbot.DungeonRunRaid = 1` (see the [run leader](dungeon-run-leader.md#raids)). Every raid plan is a draft and none is live-checked: the route loads and its steps are stored, while the boss fights are the bots' own combat AI.
 
+<!-- BEGIN generated: raid-plans -->
 | Raid | Map | Plan | Bosses in plan order | Run status |
 | :--- | :---: | :--- | :--- | :--- |
 | Molten Core | 409 | `molten_core` | Lucifron (12118), Magmadar (11982), Gehennas (12259), Garr (12057), Shazzrah (12264), Baron Geddon (12056), Sulfuron Harbinger (12098), Golemagg the Incinerator (11988), Majordomo Executus (12018), Ragnaros (11502) | Draft (not live-checked) |
@@ -73,6 +77,7 @@ The same tables carry raid routes; a raid group runs one only with `AiPlayerbot.
 | Ruins of Ahn'Qiraj | 509 | `ruins_of_ahnqiraj` | Kurinnaxx (15348), General Rajaxx (15341, event hold), Moam (15340), Buru the Gorger (15370), Ayamiss the Hunter (15369), Ossirian the Unscarred (15339) | Draft (not live-checked) |
 | Temple of Ahn'Qiraj | 531 | `temple_of_ahnqiraj` | The Prophet Skeram (15263), Vem (15544 with Lord Kri 15511 and Princess Yauj 15543 first), Battleguard Sartura (15516), Fankriss the Unyielding (15510), Viscidus (15299), Princess Huhuran (15509), Emperor Vek'lor (15276 with Vek'nilash 15275 first), C'Thun (15727); Ouro (15517) is a hold | Draft (not live-checked) |
 | Zul'Gurub | 309 | `zul_gurub` | High Priestess Jeklik (14517), High Priest Venoxis (14507), High Priestess Mar'li (14510), High Priest Thekal (14509), High Priestess Arlokk (14515), Bloodlord Mandokir (11382), Jin'do the Hexxer (11380), Hakkar (14834) | Draft (not live-checked) |
+<!-- END generated: raid-plans -->
 
 ## Dungeons with no plan yet
 

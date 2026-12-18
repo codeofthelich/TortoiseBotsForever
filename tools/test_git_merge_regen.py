@@ -34,6 +34,16 @@ FILES = {
     "docs/server/config-keys.md": "base keys\n",
     "forever/conf/aiplayerbot.conf.dist": "base conf\n",
     "conf-input.txt": "base conf\n",
+    "docs/README.md": "base readme\n",
+    "docs/manifest.yaml": "base manifest\n",
+    "docs/play/dungeons-and-raids.md": "base raids doc\n",
+    "docs/play/dungeon-reference.md": "base reference\n",
+    "forever/data/forever-instances.csv": "base instances\n",
+    "forever/docs/FOREVER-INSTANCES.md": "base instances md\n",
+    "tools/observability/web/data/boss_abilities.json": "base boss json\n",
+    "tools/observability/web/data/trash_abilities.json": "base trash json\n",
+    "tools/observability/internal/bosstactics/raids.csv": "base raids csv\n",
+    "data/boss/raids.csv": "shared raids csv\n",
     KNOBS: "alpha\tnote A\nbravo\tnote B\ncharlie\tnote C\ndelta\tnote D\n"
            "echo\tnote E\nfoxtrot\tnote F\ngolf\tnote G\nhotel\tnote H\n",
 }
@@ -72,6 +82,32 @@ import pathlib, sys
 if pathlib.Path(".fail-verify").exists():
     sys.exit(1)
 sys.exit(0)
+""",
+    "tools/gen_docs_lists.py": """\
+import pathlib, sys
+if "--check" in sys.argv:
+    sys.exit(0)
+for name, text in (
+    ("docs/README.md", "generated readme\\n"),
+    ("docs/manifest.yaml", "generated manifest\\n"),
+    ("docs/play/dungeons-and-raids.md", "generated raids doc\\n"),
+    ("docs/play/dungeon-reference.md", "generated reference\\n"),
+):
+    pathlib.Path(name).write_text(text)
+""",
+    "tools/boss_data.py": """\
+import pathlib, sys
+if len(sys.argv) > 1 and sys.argv[1] == "check":
+    sys.exit(0)
+pathlib.Path("tools/observability/web/data/boss_abilities.json").write_text("generated boss json\\n")
+pathlib.Path("tools/observability/web/data/trash_abilities.json").write_text("generated trash json\\n")
+""",
+    "forever/tools/forever_instances.py": """\
+import pathlib, sys
+if "--check" in sys.argv:
+    sys.exit(0)
+pathlib.Path("forever/data/forever-instances.csv").write_text("generated instances\\n")
+pathlib.Path("forever/docs/FOREVER-INSTANCES.md").write_text("generated instances md\\n")
 """,
 }
 

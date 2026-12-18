@@ -9,6 +9,16 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: razorfen_kraul
+map: 47
+dungeon: Razorfen Kraul
+order: 5
+reference_order: 17
+level: 30
+proof: full run
+proof_date: 2026-12-10
+players_blurb: "The proven route, six bosses and the level-30 proof's limits."
+guide_blurb: "the nine legs, 107 pulls and six bosses, proven at level 30"
 ---
 
 # Razorfen Kraul Guide

@@ -43,12 +43,12 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | Run Razorfen Kraul with a bot party | [Razorfen Kraul guide](play/dungeons/razorfen-kraul.md) |
 | Run Zul'Farrak with a bot party | [Zul'Farrak guide](play/dungeons/zulfarrak.md) |
 | Run Dire Maul East with a bot party | [Dire Maul East guide](play/dungeons/dire-maul-east.md) |
-| Run Dire Maul West with a bot party | [Dire Maul West guide](play/dungeons/dire-maul-west.md) |
 | Run Krol'dok Stronghold with a bot party | [Krol'dok Stronghold guide](play/dungeons/kroldok-stronghold.md) |
 | Run Maraudon (orange side) with a bot party | [Maraudon Orange guide](play/dungeons/maraudon-orange.md) |
 | Run The Hall of Thanes with a bot party | [Hall of Thanes guide](play/dungeons/hall-of-thanes.md) |
 | Run Maraudon (purple side) with a bot party | [Maraudon Purple guide](play/dungeons/maraudon-purple.md) |
 | Run Blackfathom Deeps with a bot party | [Blackfathom Deeps guide](play/dungeons/blackfathom-deeps.md) |
+| Run Dire Maul West with a bot party | [Dire Maul West guide](play/dungeons/dire-maul-west.md) |
 | Handle a wipe and get back to the instance | [Dead bots and wipes](play/dungeons-and-raids.md#dead-bots) |
 | Fill a missing tank or healer role with free bots | [Dungeon fill](play/commands/roster-and-hiring.md) and [Queues](world/queues.md) |
 | Send a bot in my guild to farm, buy or craft for the bank | [Guild orders](play/guild-orders.md) |
@@ -86,12 +86,12 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | [Razorfen Kraul guide](play/dungeons/razorfen-kraul.md) | The proven route, six bosses and the level-30 proof's limits. |
 | [Zul'Farrak guide](play/dungeons/zulfarrak.md) | The proven route, seven bosses, the pyramid event and the level-48 proof's limits. |
 | [Dire Maul East guide](play/dungeons/dire-maul-east.md) | The proven route, four bosses, the Conservatory Door and Pusillin, and the level-58 proof's limits. |
-| [Dire Maul West guide](play/dungeons/dire-maul-west.md) | The cleared route, its six legs, 112 pulls, five bosses, the pylon and crystal holds, the level-60 proof and the tank death at step 230. |
 | [Krol'dok Stronghold guide](play/dungeons/kroldok-stronghold.md) | The proven route, six legs, 63 pulls, six bosses and the level-45 proof's limits. |
 | [Maraudon Orange guide](play/dungeons/maraudon-orange.md) | The proven route, its seven legs, 139 pulls, six bosses, the sludge pull's known gap and the level-52 proof's limits. |
 | [Hall of Thanes guide](play/dungeons/hall-of-thanes.md) | The proven route, five legs, 59 pulls, four bosses, the Magmatus Summoner stands and north-room ramp walk, and the level-16 proof's limits. |
 | [Maraudon Purple guide](play/dungeons/maraudon-purple.md) | The proven route, its six legs, 135 pulls, five bosses, the sludge pull at step 193 and the level-50 proof's limits. |
 | [Blackfathom Deeps guide](play/dungeons/blackfathom-deeps.md) | The proven route, its seven legs, 142 pulls, five bosses, the shrine event and the level-26 proof's known gaps and limits. |
+| [Dire Maul West guide](play/dungeons/dire-maul-west.md) | The cleared route, its six legs, 112 pulls, five bosses, the pylon and crystal holds, the level-60 proof and the tank death at step 230. |
 | [Run leader](play/dungeon-run-leader.md) | `.tb run` and the plan tables, for server admins. |
 | [Boss tactics](play/boss-tactics.md) | The five-man per-boss rows and stand seats, and what of the raid rules still does not run. |
 | [Resist gear](play/resist-gear.md) | The raid-boss resistance swap, its settings, read-outs and crash-safe store. |

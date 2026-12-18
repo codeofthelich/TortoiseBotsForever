@@ -9,6 +9,16 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: hall_of_thanes
+map: 3065
+dungeon: The Hall of Thanes
+order: 10
+reference_order: 12
+level: 16
+proof: full run
+proof_date: 2026-12-15
+players_blurb: "The proven route, five legs, 59 pulls, four bosses, the Magmatus Summoner stands and north-room ramp walk, and the level-16 proof's limits."
+guide_blurb: "the five legs, 59 pulls, four bosses and the Magmatus Summoner stands, proven at level 16"
 ---
 
 # Hall of Thanes Guide
