@@ -82342,6 +82342,183 @@ static void TestStealthedPassDoesNotBlockSightPullPath()
     CHECK(ApproachStandReject(r, plan.steps[0], stand, {{11473, 20.0f, 0.0f, 1}}, 0).empty());
 }
 
+// A walked-past stealthed row stays a live unpulled pack for the lift's target bounds (Run::stealthPassed) until the
+// pack dies in a later fight. TortoiseBots.Run.StealthPassedDeadClear clears the row once a dead unit of its entries
+// and camp is read with no live unit of its entries in the fight; off, the row stays as before.
+static void TestStealthPassedDeadRowClearedOnDeath()
+{
+    struct Guard
+    {
+        RunTuning saved;
+        Guard() : saved(Tuning()) {}
+        ~Guard() { SetTuning(saved); }
+    } guard;
+    auto setKey = [](bool on)
+    {
+        RunTuning tuned = Tuning();
+        tuned.stealthPassedDeadClear = on;
+        SetTuning(tuned);
+    };
+    DungeonPlan plan;
+    plan.steps = {PullStep(20, {11473}), PullStep(100, {9999})};
+    plan.steps[0].radius = 5.5f;
+    plan.steps[1].radius = 5.5f;
+    auto walkedRun = [&plan]()
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts w = Party(20);
+        w.leadAlive = true;
+        w.seen = true;
+        UnitFact hidden = Unit(201, 11473, 0.0f);
+        hidden.x = 20.0f;
+        hidden.stealthed = true;
+        w.units = {hidden};
+        CHECK(Tick(r, w).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.stealthPassed.count(0) && !r.notCleared.count(0));
+        return r;
+    };
+    auto deadFact = [](std::uint64_t guid, std::uint32_t entry, float x, OwnUnitState state)
+    {
+        OwnUnitFact u = Held(guid, entry);
+        u.state = state;
+        u.x = x;
+        u.y = 0.0f;
+        u.z = 0.0f;
+        return u;
+    };
+    auto deathFacts = [](std::vector<OwnUnitFact> units)
+    {
+        Facts f = Party(0);
+        f.seen = false;
+        f.leadAlive = true;
+        f.ownFightRead = true;
+        f.ownFightUnits = std::move(units);
+        return f;
+    };
+    auto liftFacts = []()
+    {
+        Facts g = Party(0);
+        g.leadAlive = true;
+        g.leadX = 0.0f;
+        g.leadY = 0.0f;
+        g.leadZ = 0.0f;
+        UnitFact target = Hitter(101, 11475, 10.0f, true);
+        target.x = 10.0f;
+        target.y = 0.0f;
+        target.z = 0.0f;
+        target.distLead = 10.0f;
+        target.castingAtRange = false;
+        g.anyInCombat = true;
+        g.partyAttackers = {target};
+        return g;
+    };
+    // Key off: the dead unit changes nothing; the row still refuses the lift beside its camp.
+    {
+        setKey(false);
+        Run r = walkedRun();
+        Facts d = deathFacts({deadFact(201, 11473, 20.0f, OwnUnitState::Dead)});
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0));
+        Facts g = liftFacts();
+        CHECK(!LeadEngageTargetAllowed(r, g, g.partyAttackers[0]));
+    }
+    // Key on: a dead unit of the row's entries in its camp, no live unit of the row's entries, clears the row; the same
+    // target near the camp is then allowed (the current row stands far away).
+    {
+        setKey(true);
+        Run r = walkedRun();
+        Facts d = deathFacts({deadFact(201, 11473, 20.0f, OwnUnitState::Dead)});
+        Tick(r, d);
+        CHECK(r.stealthPassed.empty());
+        Facts g = liftFacts();
+        CHECK(LeadEngageTargetAllowed(r, g, g.partyAttackers[0]));
+    }
+    // A live mate of the row's entries in the fight (own fight read or engaged list) keeps the row.
+    {
+        setKey(true);
+        for (bool inOwn : {true, false})
+        {
+            Run r = walkedRun();
+            Facts d = deathFacts({deadFact(201, 11473, 20.0f, OwnUnitState::Dead),
+                deadFact(202, 11473, 21.0f, OwnUnitState::Alive)});
+            if (!inOwn)
+            {
+                d.ownFightUnits.resize(1);
+                d.engagedUnits = {Hitter(202, 11473, 21.0f, true)};
+                d.engagedUnits[0].hostile = true;
+            }
+            Tick(r, d);
+            CHECK(r.stealthPassed.count(0));
+        }
+    }
+    // Only a proven Dead unit counts: Gone and a dead unit outside the row's camp (or another entry) keep the row.
+    {
+        setKey(true);
+        Run r = walkedRun();
+        Facts d = deathFacts({deadFact(201, 11473, 20.0f, OwnUnitState::Gone)});
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0));
+        d.ownFightUnits = {deadFact(201, 11473, 200.0f, OwnUnitState::Dead)};
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0));
+        d.ownFightUnits = {deadFact(201, 9999, 20.0f, OwnUnitState::Dead)};
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0));
+        d.ownFightUnits = {deadFact(201, 11473, 20.0f, OwnUnitState::Dead)};
+        Tick(r, d);
+        CHECK(r.stealthPassed.empty());
+    }
+    // The step's own fight record proves the death too (stepFightRead).
+    {
+        setKey(true);
+        Run r = walkedRun();
+        Facts d = deathFacts({});
+        d.stepFightRead = true;
+        d.stepFightUnits = {deadFact(201, 11473, 20.0f, OwnUnitState::Dead)};
+        Tick(r, d);
+        CHECK(r.stealthPassed.empty());
+    }
+    // A corpse another pull or boss row also lists at that place cannot be attributed to one row: neither clears.
+    {
+        setKey(true);
+        DungeonPlan same;
+        same.steps = {PullStep(20, {11473}), PullStep(20, {11473}), PullStep(100, {9999})};
+        same.steps[0].radius = 5.5f;
+        same.steps[1].radius = 5.5f;
+        same.steps[2].radius = 5.5f;
+        Run r = Start(&same);
+        r.restDue = false;
+        r.step = 2;
+        r.stealthPassed.insert(0);
+        r.stealthPassed.insert(1);
+        Facts d = deathFacts({deadFact(201, 11473, 20.0f, OwnUnitState::Dead)});
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0) && r.stealthPassed.count(1));
+    }
+    // A cut or capped combat read cannot prove no unit of the row is alive: the row waits for a complete read. The same
+    // death clears once the engaged read is complete and every fighting member's list is complete too.
+    {
+        setKey(true);
+        Run r = walkedRun();
+        Facts d = deathFacts({deadFact(201, 11473, 20.0f, OwnUnitState::Dead)});
+        d.anyInCombat = true;
+        d.engagedRead = false;
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0));
+        d.engagedRead = true;
+        MemberFact m = Mem("Healbot", 10.0f);
+        m.inCombat = true;
+        m.engagedRead = false;
+        d.members = {m};
+        Tick(r, d);
+        CHECK(r.stealthPassed.count(0));
+        d.members[0].engagedRead = true;
+        Tick(r, d);
+        CHECK(r.stealthPassed.empty());
+    }
+}
+
 // The leash and the pack rule belong to the rest-row watch alone: with the tank on stay (the older guard) a mob on the healer 30 yd
 // off is still picked, and a caster beside an unrelated later row that overlaps the rest spot is taken.
 static void TestRestRowLeashIsOnlyTheRestWatch()
@@ -94698,6 +94875,7 @@ int main()
     TestHeldLeadLiftTargetStaysNearThePointAndOffUnpulledPacks();
     TestHeldLeadLiftRefusesTheCurrentPullCamp();
     TestStealthedPassDoesNotBlockSightPullPath();
+    TestStealthPassedDeadRowClearedOnDeath();
     TestFleeReadThatNeverAnswersFallsThrough();
     TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();

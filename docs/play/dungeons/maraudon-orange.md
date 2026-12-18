@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: maraudon_orange
+map: 349
+dungeon: Maraudon (orange side)
+order: 9
+reference_order: 14
+level: 52
+proof: full run
+proof_date: 2026-12-14
+proof_note: "Rotgrip left alone"
+players_blurb: "The proven route, its seven legs, 139 pulls, six bosses, the sludge pull's known gap and the level-52 proof's limits."
+guide_blurb: "the seven legs, 139 pulls and six bosses, proven at level 52"
 ---
 
 # Maraudon Orange Guide

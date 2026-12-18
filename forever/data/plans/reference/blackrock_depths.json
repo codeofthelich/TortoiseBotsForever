@@ -1,0 +1,7 @@
+{
+  "plan": "blackrock_depths",
+  "name": "Blackrock Depths",
+  "group": "dungeon",
+  "order": 5,
+  "map": 230
+}

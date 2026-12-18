@@ -418,6 +418,28 @@ class BossDataTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn("db check skipped", notes)
 
+    def test_citation_constants_cached_per_file(self):
+        fx = self.make()
+        fx.rebuild()
+        rows = boss_data.read_rows(fx.csv)
+        citations = boss_data.parse_source(rows[0])
+        cache = {}
+        calls = []
+        original = boss_data.constant_values
+
+        def counting(lines):
+            calls.append(True)
+            return original(lines)
+
+        boss_data.constant_values = counting
+        try:
+            for _ in range(2):
+                list(boss_data.check_citations(rows[0], citations, fx.dir / "core",
+                                               fx.dir / "nokb", cache))
+        finally:
+            boss_data.constant_values = original
+        self.assertEqual(len(calls), 1)
+
     def test_alias_row_builds(self):
         # Spec failing case 1: today the build rejects the row kind, so the boss carries no alias.
         rows = [ability(), add(), phase("p1", "start", 1, source="boss.cpp:3"), alias()]

@@ -1,0 +1,8 @@
+{
+  "plan": "naxxramas",
+  "name": "Naxxramas",
+  "group": "raid",
+  "order": 4,
+  "map": 533,
+  "bosses": "Anub'Rekhan (15956), Grand Widow Faerlina (15953), Maexxna (15952), Noth the Plaguebringer (15954), Heigan the Unclean (15936), Loatheb (16011), Instructor Razuvious (16061), Gothik the Harvester (16060), the Four Horsemen (16064 with 16062, 16063, 16065 first), Patchwerk (16028), Grobbulus (15931), Gluth (15932), Thaddius (15928), Sapphiron (15989), Kel'Thuzad (15990)"
+}

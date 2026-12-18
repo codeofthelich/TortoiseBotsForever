@@ -270,6 +270,8 @@ inline DungeonRun::RunTuning DecodeTuning(const MiniJson::Value& tune)
     tuning.walkMovingCapMs = TuneU32(tune, "walkMovingCapMs", tuning.walkMovingCapMs);
     tuning.deepUnitYd = TuneFloat(tune, "deepUnitYd", tuning.deepUnitYd);
     tuning.wadeDepthYd = TuneFloat(tune, "wadeDepthYd", tuning.wadeDepthYd);
+    if (const MiniJson::Value* found = tune.Find("stealthPassedDeadClear"); found && found->kind == MiniJson::Value::Bool)
+        tuning.stealthPassedDeadClear = found->b;
     return tuning;
 }
 
