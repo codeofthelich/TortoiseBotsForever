@@ -9,6 +9,18 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: dire_maul_west
+map: 429
+dungeon: Dire Maul West
+reference_name: Dire Maul (West)
+order: 13
+reference_order: 27
+level: 60
+proof: full run
+proof_date: 2026-12-15
+proof_note: "cleared; the tank died once at step 230"
+players_blurb: "The cleared route, its six legs, 112 pulls, five bosses, the pylon and crystal holds, the level-60 proof and the tank death at step 230."
+guide_blurb: "the six legs, 112 pulls and five bosses, cleared at level 60 (the tank died once at step 230)"
 ---
 
 # Dire Maul West Guide

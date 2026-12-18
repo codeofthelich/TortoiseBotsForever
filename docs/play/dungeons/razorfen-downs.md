@@ -9,6 +9,16 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: razorfen_downs
+map: 129
+dungeon: Razorfen Downs
+order: 4
+reference_order: 16
+level: 40
+proof: full run
+proof_date: 2026-12-09
+players_blurb: "The proven route, the three bosses and the level-40 proof's limits."
+guide_blurb: "the three legs, the 59 pulls and the three bosses, proven at level 40"
 ---
 
 # Razorfen Downs Guide
