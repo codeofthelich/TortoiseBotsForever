@@ -32,7 +32,8 @@ class MoveFloorLevelWiringTest(unittest.TestCase):
         self.assertIn("ai::FirstShaftIndex(path.size(),", land)
         self.assertIn("ai::FirstAirborneIndex(path.size(),", land)
         self.assertIn("lastMove.shaftRefusal = ai::ShaftRefusalFor(", land)
-        self.assertIn("if (navZ - p.z > kMaxWaypointDrop)", land)
+        self.assertIn("if (navZ - p.z > kMaxWaypointDrop ||", land)
+        self.assertIn("ai::MagmaAtMoveZ(bot, p.x, p.y, p.z).moveInMagma", land)
 
         dispatch = body(MOVE, "bool MovementAction::DispatchMovement(")
         single = dispatch[:dispatch.index("bool const hazardRewrote =")]

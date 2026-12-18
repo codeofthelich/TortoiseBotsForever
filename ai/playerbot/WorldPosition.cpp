@@ -1977,7 +1977,7 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<Worl
     return fullPath;
 }
 
-bool WorldPosition::ClosestCorrectPoint(float maxRange, float maxHeight, uint32 instanceId)
+bool WorldPosition::ClosestCorrectPoint(float maxRange, float maxHeight, uint32 instanceId, bool includeWater, uint16 includeFlagsOverride)
 {
     ASSERT(std::isfinite(x) && std::isfinite(y) && std::isfinite(z));
 
@@ -1995,10 +1995,10 @@ bool WorldPosition::ClosestCorrectPoint(float maxRange, float maxHeight, uint32 
     dtQueryFilter filter;
     dtPolyRef polyRef = INVALID_POLYREF;
 
-    uint16 includeFlags = NAV_GROUND;
-    // Walkable ground that is not steep, the same ground ExcludeSteepSlopes
-    // plans over: magma, slime and water were never walkable here either.
-    uint16 excludeFlags = NAV_MAGMA_SLIME | NAV_WATER | NAV_GROUND_STEEP;
+    // Walkable ground that is not steep, the same ground ExcludeSteepSlopes plans over: magma, slime and water were never
+    // walkable here either. A swimming path point is checked on the water polygons instead.
+    uint16 const includeFlags = includeFlagsOverride ? includeFlagsOverride : (includeWater ? NAV_WATER : NAV_GROUND);
+    uint16 const excludeFlags = NAV_MAGMA_SLIME | NAV_GROUND_STEEP | (includeWater ? 0 : NAV_WATER);
     filter.setIncludeFlags(includeFlags);
     filter.setExcludeFlags(excludeFlags);
 

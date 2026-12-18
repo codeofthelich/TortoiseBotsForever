@@ -1081,16 +1081,25 @@ namespace ai
             std::size_t candidateChecks = 0;
             std::size_t pathChecks = 0;
 
+            // Spread the probe budget over every search radius: a shared budget spent on the first ring alone
+            // never probed the wider rings at all.
+            std::size_t const perRadiusCandidates =
+                std::max<std::size_t>(1, kRangedLosMaxCandidates / kRangedLosRadiiYd.size());
+            std::size_t const perRadiusPathChecks =
+                std::max<std::size_t>(1, kRangedLosMaxPathChecks / kRangedLosRadiiYd.size());
             for (float const radius : kRangedLosRadiiYd)
             {
-                if (foundSafe || candidateChecks >= kRangedLosMaxCandidates || pathChecks >= kRangedLosMaxPathChecks)
+                if (foundSafe)
                     break;
+                std::size_t radiusCandidates = 0, radiusPathChecks = 0;
                 auto const offsets = BuildRangedLosRingOffsets(baseAngle, radius);
                 for (auto const& off : offsets)
                 {
-                    if (candidateChecks >= kRangedLosMaxCandidates || pathChecks >= kRangedLosMaxPathChecks)
+                    if (candidateChecks >= kRangedLosMaxCandidates || pathChecks >= kRangedLosMaxPathChecks ||
+                        radiusCandidates >= perRadiusCandidates || radiusPathChecks >= perRadiusPathChecks)
                         break;
                     ++candidateChecks;
+                    ++radiusCandidates;
 
                     float cx = botPos.getX() + off.first;
                     float cy = botPos.getY() + off.second;
@@ -1149,6 +1158,7 @@ namespace ai
                     }
 
                     ++pathChecks;
+                    ++radiusPathChecks;
                     if (!CanShootAndPathToLosCandidate(map, botPos, targetPos, cand, botHeight, targetHeight))
                         continue;
 

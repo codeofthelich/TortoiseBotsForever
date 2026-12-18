@@ -48,6 +48,7 @@
 #include "host/TbHostTransport.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
+#include "playerbot/policy/move/PathTurnSmoothingPolicy.h"
 #include "SpellAuraDefines.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
@@ -78,7 +79,9 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/policy/move/FloorLevelPolicy.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <unordered_map>
@@ -787,6 +790,98 @@ public:
 private:
     float _x, _y, _z;
 };
+// A rounded-corner point must still be on walkable ground: nearest navmesh polygon within a short offset, at roughly
+// the expected height. The probe also snaps the point onto the navmesh surface when it is accepted.
+bool PathTurnPointOnMesh(Player* bot, G3D::Vector3& point)
+{
+    if (!bot || !bot->FindMap())
+        return false;
+    WorldPosition probe(bot->GetMapId(), point.x, point.y, point.z);
+    if (!probe.isMmapLoaded(bot->GetInstanceId()))
+        return false;
+    // Roads are walkable ground of their own polygon kind: a ground-only probe failed every point on a road.
+    if (!probe.ClosestCorrectPoint(0.7f, 1.2f, bot->GetInstanceId(), false, NAV_GROUND | NAV_ROAD))
+        return false;
+    if (std::hypot(probe.getX() - point.x, probe.getY() - point.y) > 0.2f)
+        return false;
+    if (std::fabs(probe.getZ() - point.z) > 0.8f)
+        return false;
+    point.x = probe.getX();
+    point.y = probe.getY();
+    point.z = probe.getZ();
+    return true;
+}
+
+// Two on-mesh endpoints do not make the segment between them walkable: a rounded corner can still cut across a
+// fence, a hole or an unwalkable strip between samples. The segment is walked along the navmesh surface (through
+// every connected polygon it crosses) before it is launched; a failed walk keeps the original path or corner.
+bool PathTurnSegmentOnMesh(Player* bot, G3D::Vector3 const& from, G3D::Vector3 const& to)
+{
+    tbhost::travel::NavMeshQueryScope navMesh(bot->GetMapId(), bot->GetInstanceId());
+    if (!navMesh.Ready())
+        return false;
+    dtNavMeshQuery const* query = navMesh.Query();
+    TerrainInfo const* terrain = bot->FindMap() ? bot->FindMap()->GetTerrain() : nullptr;
+    bool const swim = terrain && RunSwimWaterAt(terrain, from.x, from.y, from.z);
+    dtQueryFilter filter;
+    filter.setIncludeFlags(swim ? NAV_WATER : (NAV_GROUND | NAV_ROAD));
+    filter.setExcludeFlags(NAV_MAGMA_SLIME | NAV_GROUND_STEEP | (swim ? 0 : NAV_WATER));
+    float const startPoint[3] = { from.y, from.z, from.x };
+    float const endPoint[3] = { to.y, to.z, to.x };
+    float const extend[3] = { swim ? 1.0f : 0.7f, swim ? 3.0f : 1.2f, swim ? 1.0f : 0.7f };
+    dtPolyRef startRef = INVALID_POLYREF;
+    float startNearest[3];
+    if (dtStatusFailed(query->findNearestPoly(startPoint, extend, &filter, &startRef, startNearest)) || !startRef)
+        return false;
+    float result[3];
+    dtPolyRef visited[64];
+    int visitedCount = 0;
+    if (dtStatusFailed(query->moveAlongSurface(startRef, startNearest, endPoint, &filter, result, visited, &visitedCount, 64)))
+        return false;
+    float const dx = result[2] - to.x, dy = result[0] - to.y, dz = result[1] - to.z;
+    return dx * dx + dy * dy < 0.25f && std::fabs(dz) < 1.2f;
+}
+
+// Cuts a path's waypoint corners (Chaikin): each corner is replaced by points a quarter of the way back along the
+// incoming leg and out along the outgoing leg, so the bot keeps advancing while its direction changes across the
+// cut instead of turning at the waypoint. Any cut that leaves the navmesh is left exactly as it was. Combat,
+// instances and battlegrounds keep their raw checked routes.
+void SmoothGroundPathTurns(Player* bot, std::vector<G3D::Vector3>& points)
+{
+    Map* const map = bot ? bot->FindMap() : nullptr;
+    if (!bot || !map || points.size() < 3 || bot->IsFlying() || bot->IsInFlight() ||
+        bot->IsInCombat() || bot->GetTransport() || bot->IsInWater() || bot->IsUnderWater() ||
+        bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) || map->IsDungeon() || bot->InBattleground())
+        return;
+
+    std::vector<G3D::Vector3> smoothed;
+    smoothed.reserve(points.size() + 8);
+    smoothed.push_back(points.front());
+    for (std::size_t i = 1; i + 1 < points.size(); ++i)
+    {
+        G3D::Vector3 const& prev = points[i - 1];
+        G3D::Vector3 const& cur = points[i];
+        G3D::Vector3 const& next = points[i + 1];
+        ai::PathTurnCut const cut = ai::ChaikinCornerCut(
+            ai::PathTurnPoint{prev.x, prev.y, prev.z},
+            ai::PathTurnPoint{cur.x, cur.y, cur.z},
+            ai::PathTurnPoint{next.x, next.y, next.z});
+        G3D::Vector3 candidateIn(cut.incoming.x, cut.incoming.y, cut.incoming.z);
+        G3D::Vector3 candidateOut(cut.outgoing.x, cut.outgoing.y, cut.outgoing.z);
+        if (!cut.cut || !PathTurnPointOnMesh(bot, candidateIn) || !PathTurnPointOnMesh(bot, candidateOut) ||
+            !PathTurnSegmentOnMesh(bot, smoothed.back(), candidateIn) ||
+            !PathTurnSegmentOnMesh(bot, candidateIn, candidateOut) ||
+            !PathTurnSegmentOnMesh(bot, candidateOut, next))
+        {
+            smoothed.push_back(cur);
+            continue;
+        }
+        smoothed.push_back(candidateIn);
+        smoothed.push_back(candidateOut);
+    }
+    smoothed.push_back(points.back());
+    points.swap(smoothed);
+}
 
 bool MovementAction::isPossible()
 {
@@ -868,13 +963,15 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
         return false;
 
     // Keep the navmesh floor Z whenever UpdateAllowedPositionZ would pull a
-    // waypoint down below a WMO floor onto subterranean terrain.
-    std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
-    for (G3D::Vector3& p : pointPath)
+    // waypoint down below a WMO floor onto subterranean terrain, or down into magma the navmesh point stood clear of.
+    std::vector<G3D::Vector3> points = WorldPosition().toPointsArray(path);
+    bool const magmaGuard = ai::MagmaGuardApplies(bot->GetMap()->IsDungeon()) && !bot->GetTransport();
+    for (G3D::Vector3& p : points)
     {
         float const navZ = p.z;
         bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
-        if (navZ - p.z > kMaxWaypointDrop)
+        if (navZ - p.z > kMaxWaypointDrop ||
+            (magmaGuard && p.z < navZ && ai::MagmaAtMoveZ(bot, p.x, p.y, p.z).moveInMagma))
             p.z = navZ;
     }
 
@@ -894,8 +991,9 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     bot->GetMotionMaster()->Add(new DispatchedPathPointGenerator(endPos.GetMapId(), reachedX, reachedY, reachedZ,
         walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun));
     LogMovementReason(botAi, bot, actionName, "MovePoint", endPos.GetMapId(), reachedX, reachedY, reachedZ);
+    SmoothGroundPathTurns(bot, points);
     Movement::MoveSplineInit init(bot);
-    init.MovebyPath(pointPath);
+    init.MovebyPath(points);
     init.SetWalk(walk);
     init.Launch();
     lastMove.splineId = bot->movespline->GetId();
@@ -1888,6 +1986,14 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 }
             }
         }
+    }
+
+    SmoothGroundPathTurns(bot, pointPath);
+    if (pointPath.size() >= 2)
+    {
+        size = 0.0f;
+        for (std::size_t i = 1; i < pointPath.size(); ++i)
+            size += (pointPath[i] - pointPath[i - 1]).length();
     }
 
     // dmn-r9c: a support walk's guard reads the route this spline walks, not the point the reach aimed at: on a switchback an
