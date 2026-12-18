@@ -12,6 +12,7 @@
 #include "host/TbHostGroupFinder.h"
 #include "host/TbGroupFinderPure.h"
 #include "host/TbHostLfgFill.h"
+#include "host/TbHostLfgRoles.h"
 
 #include "host/TbEngineBrain.h"
 #include "host/TbOrdersApi.h"
@@ -112,12 +113,7 @@ bool IsRealPlayer(Player* player)
 
 std::uint8_t RoleOfPlayer(Player* player)
 {
-    if (Group* group = player->GetGroup())
-        if (std::uint8_t const role = lfgfill::EngineRoleOfCore(group->GetLfgRoles(player->GetGUID())))
-            return role;
-    if (ChrSpecializationEntry const* spec = player->GetPrimarySpecializationEntry())
-        return RoleOfSpecializationRole(spec->Role);
-    return lfgfill::RoleDps;
+    return lfgroles::RoleOf(player, player->GetGroup());
 }
 
 void LoadConfig()
