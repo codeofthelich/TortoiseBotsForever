@@ -298,6 +298,8 @@ bool OpenLootAction::DoLoot(LootObject& lootObject)
 
     if (bot->IsMounted())
         ai->Unmount();
+    if (lootObject.skillId != SKILL_NONE)
+        ai->RemoveShapeshift();
 
     GameObject* go = ai->GetGameObject(lootObject.guid);
     // A chest stays GO_ACTIVATED while any rolled item remains unlooted (DoLootRelease only

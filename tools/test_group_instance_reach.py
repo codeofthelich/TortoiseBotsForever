@@ -63,6 +63,9 @@ struct Unit {
  bool IsCreature(){return true;} bool IsInSameRaidWith(Unit*){return false;}
 };
 using Player=Unit;
+// The fixture's target is a plain creature, never a training dummy, so both dummy stubs return false: the exemption
+// (TrainingDummyPolicy.h ExemptOrderedTrainingDummyFromGiveUp: isDummy && orderedTarget) needs a dummy AND an ordered
+// target, and this target is neither. The give-up gate therefore runs for it as for any target.
 struct AttackersValue { static bool IsTrainingDummyUnit(Unit*){return false;} };
 bool ExemptOrderedTrainingDummyFromGiveUp(bool,bool){return false;}
 struct GuidValue {

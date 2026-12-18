@@ -33,6 +33,13 @@ namespace ai
         bool bagSpaceFree = true;    // a free bag slot, or loot the bot may take regardless
     };
 
+    // A lock's key item stops the bot only when it is the lock's sole way in: lock rows are alternatives
+    // (Spell::CanOpenLock), so a node with a gathering-skill row opens by the skill without the item (#1261).
+    inline bool LockKeyItemBlocks(bool needsKeyItem, bool hasKeyItem, bool hasSkillRow)
+    {
+        return needsKeyItem && !hasKeyItem && !hasSkillRow;
+    }
+
     inline GatherLootVerdict DecideGatherLoot(GatherLootFacts const& facts)
     {
         if (!facts.found || !facts.skillLock)

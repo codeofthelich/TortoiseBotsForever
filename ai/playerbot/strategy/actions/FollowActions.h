@@ -71,6 +71,20 @@ namespace ai
         virtual bool isUseful() override;
     };
 
+    // In the combat state with no pickable target while the master, group
+    // leader or a tank is fighting on the same map and instance: walk the
+    // navmesh toward that fight until a target becomes valid. Stay, hold
+    // (passive) and passive orders never move.
+    class ReachLeaderFightAction : public MovementAction {
+    public:
+        ReachLeaderFightAction(PlayerbotAI* ai) : MovementAction(ai, "reach leader") {}
+        virtual bool Execute(Event& event) override;
+        virtual bool isUseful() override;
+
+    private:
+        Unit* FindAnchor(bool hasTarget);
+    };
+
     class FleeToMasterAction : public FollowAction {
     public:
         FleeToMasterAction(PlayerbotAI* ai) : FollowAction(ai, "flee to master") {}

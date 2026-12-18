@@ -56,6 +56,15 @@ int main()
     CHECK(!ai::DungeonFollowStepLeaderNear(9.4f, -6.0f));
     // Leader beyond 60 yd or far above: the normal follow owns it.
     CHECK(!ai::OpenFollowStepLeaderNear(70.0f, 0.0f));
+    // Open step floor continuity: ground on the walked line passes, a drop
+    // between floors or missing ground refuses the step.
+    CHECK(std::fabs(ai::OpenFollowStepLineZ(100.0f, 110.0f, 0.25f) - 102.5f) < 0.001f);
+    CHECK(ai::OpenFollowStepSampleOk(true, ai::OpenFollowStepLineZ(100.0f, 103.0f, 0.5f) + 0.5f,
+        ai::OpenFollowStepLineZ(100.0f, 103.0f, 0.5f)));
+    CHECK(ai::OpenFollowStepSampleOk(true, ai::OpenFollowStepLineZ(100.0f, 100.0f, 0.5f) - 2.0f,
+        ai::OpenFollowStepLineZ(100.0f, 100.0f, 0.5f)));
+    CHECK(!ai::OpenFollowStepSampleOk(true, 80.0f, ai::OpenFollowStepLineZ(100.0f, 100.0f, 0.5f)));
+    CHECK(!ai::OpenFollowStepSampleOk(false, 0.0f, 100.0f));
     // SFK Odo room: bot on the walkway ~9.4 yd away and ~9 yd below the
     // leader in the room, in sight: the dungeon step fits where the open
     // step (8 yd vertical) refuses.

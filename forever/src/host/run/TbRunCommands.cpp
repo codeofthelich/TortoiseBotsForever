@@ -607,7 +607,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 protectedPoints.push_back({ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(), data->spawnPoint.GetPositionZ() });
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
-        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0, poolStandIns = 0, pooledOut = 0;
+        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        uint32 poolStandIns = 0, pooledOut = 0;
         std::set<uint32> usedStandIns;
         PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)

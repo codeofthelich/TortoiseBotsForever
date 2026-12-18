@@ -37,6 +37,7 @@ namespace tasks
 {
 // `open` and `loot`: judged now (the bot, the target, the reach, the lock), accepted when a task could be queued. `bots` = the host bots of the party on the
 // lead's map and instance, the lead first (the executor's party). A refusal changes nothing.
+OrderAnswer UsePortal(RunRec& rec, Player* lead, std::vector<Player*> const& bots, bool gather);
 OrderAnswer Begin(RunRec& rec, Player* lead, std::vector<Player*> const& bots, TaskOrder const& order, uint32 nowMs);
 
 // One owned group uses the current ritual step's altar; ACK requires its instance event to start.

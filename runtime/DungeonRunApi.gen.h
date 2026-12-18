@@ -31,6 +31,8 @@ void ForgetLootAhead(Run& r);
 
 void Pause(Run& r, const std::string& why);
 
+bool StealthBaitRow(const PlanStep* s);
+
 void ResetStep(Run& r);
 
 std::string WipeCounts(const Run& r);
@@ -61,6 +63,8 @@ void ClearApproachStand(Run& r);
 void EndRunEarly(Run& r, const std::string& note);
 
 void NextStep(Run& r, const std::string& note);
+
+PlanStep const& StartDistanceStep(DungeonPlan const& plan, std::size_t index, float x, float y, float z);
 
 Run Start(const DungeonPlan* plan, std::size_t fromStep = 0);
 
@@ -108,9 +112,13 @@ bool BackOffSkipAllowed(const Run& r);
 
 bool CeilingFightOverWhilePaused(Run& r, bool partyInCombat, std::uint32_t dt);
 
+bool LeadOffFloorBackWhilePaused(Run& r, bool inWorld, bool leadAlive, bool offFloor, bool floorUnread,
+    float leadZ, float leadFloorZ, std::uint32_t dt);
+
 void PauseLeadOffMap(Run& r, unsigned planMap);
 
-bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
+bool LeadCountsOffMap(bool present, bool inWorld, bool alive, bool teleporting, std::uint32_t leadMap, std::uint32_t teleportMap,
+    std::uint32_t planMap);
 
 bool RenamePauseToLeadOffMap(Run& r, bool present, bool inWorld, bool teleporting, std::uint32_t leadMap, std::uint32_t planMap);
 
@@ -188,6 +196,10 @@ bool StandTankHoldKeeps(const Run& r);
 std::uint32_t StandHoldWalkToken(const Run& r);
 
 bool StandHoldWalkLive(const Run& r, std::uint32_t token);
+
+std::uint32_t StandHoldRecallToken(const Run& r);
+
+bool StandHoldRecallLive(const Run& r, std::uint32_t token);
 
 bool StandFightBackRetreatKeepsHold(const Run& r, float x, float y, float z);
 
@@ -318,6 +330,12 @@ CarrierVerdict OutstandingCarrierVerdict(bool orderSent, std::uint64_t carrierRa
 void RetireOrder(Run& r);
 
 std::string LootRestoreOrder(const Run& r);
+
+bool CaveBringGate(const Run& r, const PlanStep& s);
+
+bool AtBehemothRoom(float x, float y, float z);
+
+void PinCheckpointRoster(Run& r, const std::vector<std::uint64_t>& slots);
 
 bool LootAheadTick(Run& r, const Facts& f, std::string& order, std::uint32_t dt = kTickMs);
 

@@ -134,7 +134,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         late = body(RUN_ORDERS, "void TakeLateFailures(RunRec& rec,")
         self.assertIn("standHoldLastWalk", late)
         self.assertIn("h3::OrderOutcome(", late)
-        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)\n{")
         self.assertNotIn("standHoldLastWalk", cleared)
         # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
         step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
@@ -168,6 +168,92 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE", held)
         self.assertIn("sServerFacade.GetChaseTarget(bot) == target", held)
         self.assertIn("mm.Clear();", held)
+
+    def test_stand_hold_recall_key_ships_off_and_reads_live(self):
+        tb = (ROOT / "forever/conf/tortoisebots.conf.dist").read_text()
+        self.assertRegex(tb, r"(?m)^TortoiseBots\.Run\.StandHoldRecallSec = 0$")
+        block = tb[:tb.index("TortoiseBots.Run.StandHoldRecallSec = 0")]
+        block = block[block.rindex("#    TortoiseBots.Run.StandHoldRecallSec"):]
+        self.assertIn(".reload config", block)
+        self.assertIn("next tick", block)
+        loader = (ROOT / "forever/src/host/run/TbRunTuning.cpp").read_text()
+        self.assertIn('SecondsOf("TortoiseBots.Run.StandHoldRecallSec", defaults.standHoldRecallMs, 0, 20, clamped)', loader)
+        tuning = (ROOT / "runtime/DungeonRunTuning.h").read_text()
+        self.assertIn("std::uint32_t standHoldRecallMs = 0;", tuning)
+
+    def test_the_recall_walks_a_bot_member_in_the_empty_order_slot(self):
+        hold = body(POLICY, "inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)")
+        self.assertIn("kStandHoldRecallDz", POLICY)
+        self.assertIn("Tuning().standHoldRecallMs > 0", hold)
+        self.assertIn("f.players.empty()", hold)
+        self.assertIn("WalkOrder(hitMember->name, st->x, st->y, st->z)", hold)
+        self.assertIn('event.name = "stand-pull-member-recall";', POLICY)
+        commit = body(POLICY, "inline void StandHoldRecallCommit(Run& r, std::string& order)")
+        self.assertIn("if (!order.empty() || r.state != State::Running || !StandTankHoldKeeps(r))", commit)
+        tick = POLICY[POLICY.index("inline std::string TickBody("):]
+        self.assertLess(tick.index("StandHoldWalkCommit(r, order);"), POLICY.index("StandHoldRecallCommit(r, order);"))
+
+    def test_every_recall_field_is_cleared_on_hold_clear_and_step_reset(self):
+        fields = ("standHoldRecallMs", "standHoldRecallName", "standHoldRecallWalkMs", "standHoldRecallAwayYd",
+            "standHoldRecallCount", "standHoldRecallOrder", "standHoldRecallWhy", "standHoldRecallSentWalk")
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)\n{")
+        step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
+        for f in fields:
+            self.assertIn(f, cleared)
+            self.assertIn(f, step_reset)
+
+    def test_per_row_way_clearance_uses_the_row_value_and_never_widens(self):
+        plan_policy = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
+        self.assertIn("constexpr std::uint32_t kPlanFlagStandPullPathParam = 128;", plan_policy)
+        helper = body(POLICY, "inline float StandPullPathClearYdOf(const PlanStep& s)")
+        self.assertIn("std::min(static_cast<float>(s.param), kStandPullPathClearYd)", helper)
+        gate = body(POLICY, "inline const UnitFact* PatrolStandPullGate(", "\n}\n\n")
+        self.assertIn("float const pathClearYd = StandPullPathClearYdOf(s);", gate)
+        self.assertIn("otherPathYd <= pathClearYd", gate)
+        self.assertIn("StandPullOtherPatrol(r, f, *pick, clearYd, pathClearYd,", gate)
+        self.assertIn("StandPullPathNeverClearLine(*other, rowMs, pathClearYd,", gate)
+        self.assertNotIn("Num(kStandPullPathClearYd)", gate)
+        other = body(POLICY, "inline const UnitFact* StandPullOtherPatrol(", "\n}\n")
+        self.assertIn("float pathClearYd, float& path, bool& anyNearPath)", other)
+        self.assertIn("py <= pathClearYd", other)
+        way = body(POLICY, "inline bool StandPullWayHeld(", "\n}\n")
+        self.assertIn("float const pathClearYd = StandPullPathClearYdOf(*s);", way)
+        self.assertIn("Num(pathClearYd) + \" yd clear", way)
+        pause = body(POLICY, "inline std::string StandPullPathNeverClearLine(", "\n}\n")
+        self.assertIn("Num(pathClearYd)", pause)
+
+    def test_stealth_bait_flag_and_wiring(self):
+        plan_policy = (ROOT / "ai/playerbot/DungeonPlanPolicy.h").read_text()
+        self.assertIn("constexpr std::uint32_t kPlanFlagStealthBait = 2147483648;", plan_policy)
+        self.assertIn("2147483648 kPlanFlagStealthBait", plan_policy)
+        mirror = (ROOT / "forever/tools/test_plan_rows_forever.py").read_text()
+        self.assertIn("STEALTH_BAIT_FLAG = 2147483648", mirror)
+        for field in ("baitStep", "baitArrivedMs", "baitWaitMs"):
+            self.assertIn(field, POLICY)
+        step_reset = body(POLICY, "TB_RUN_FN void ResetStep(Run& r)")
+        for field in ("baitStep", "baitArrivedMs", "baitWaitMs"):
+            self.assertIn(field, step_reset)
+        self.assertIn("StealthBaitTick(", POLICY)
+
+    def test_stealth_bait_reads_are_bait_rows_only_and_need_a_complete_read(self):
+        # Host: the distance to the point and the formation member scan are read on a bait row alone, members once per read.
+        self.assertIn("bool const baitRow = DungeonRun::StealthBaitRow(&step);", FACTS)
+        self.assertIn("if (baitRow && o.bodyAlive)", FACTS)
+        self.assertIn("else if (baitRow && o.alive && group)", FACTS)
+        self.assertIn("formationMembers(std::uint32_t(group->GetLeaderSpawnId()))", FACTS)
+        # Host: an own spawn not read sets the unread flag the bait reads (no formation is dead on it).
+        self.assertIn("f.standPullOwnUnread = f.standPullOwnUnread || anyUnread;", FACTS_PURE)
+        # Policy: the flag is a Facts field, the death and the clock need a complete read, the engaged test joins by guid.
+        self.assertIn("bool standPullOwnUnread = false;", POLICY)
+        self.assertIn("if (!anyAlive && !f.standPullOwnUnread)", POLICY)
+        self.assertIn("if (!f.standPullOwnRead.empty() && f.standPullOwnAlive.empty() && !f.standPullOwnUnread)", POLICY)
+        self.assertIn("StealthBaitFormationOf(f, u.guid)", POLICY)
+
+    def test_stealth_bait_is_the_row_team_only(self):
+        fight = body(POLICY, "inline void FightStep(", "\n}\n")
+        self.assertIn("if (StealthBaitRow(&s) && ai::StepForTeam(s, f.team))", fight)
+        self.assertIn("holding the pull: ", fight)
+        self.assertIn("bool const bait = StealthBaitRow(&s) && ai::StepForTeam(s, f.team)", POLICY)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ relates_to:
 
 # Administrator & GM Commands
 
-Every command on this page is a **GameMaster or server-console** command. Players use `.bot` (see [What bots can do](../play/features.md)); admins use `.tb`.
+Every command on this page is a **GameMaster or server-console** command. Players use `.bot` (see [What bots can do](../play/features.md)) and the player-level `.tb` subset (`order`, `role`, `lfg` self, `party` read-out, `master` for their own bots, `pet order`); admins use the rest of `.tb`.
 
 All `.tb` commands are registered by the module and are available while it is enabled. Commands that need the bot engine refuse when the module was built with `TORTOISEBOTS_SLICE1=OFF`, naming the missing engine: the command-channel commands answer `error code=engine-not-built`, and a human-facing one says so in its own words (`.tb addonhint` answers `TortoiseBots: addonhint: the engine is not built in (this build has no add-on channel).`).
 
@@ -21,7 +21,7 @@ All `.tb` commands are registered by the module and are available while it is en
 
 | Commands | Who may run them |
 | :--- | :--- |
-| Most `.tb` commands | GameMaster, or the server console. |
+| Most `.tb` commands | GameMaster, or the server console. A non-GM player may use the scoped subset: `.tb order`, `.tb role`, `.tb lfg` (self), `.tb party` (read-out), `.tb master` (own bots) and `.tb pet <bot> order`; other words answer one GameMaster-only line. |
 | `.tb create`, `.tb pool create` | The account-create permission (the same right `.account create` needs). |
 | `.tb pool prune confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool prune` alone is a dry run and needs only GM. |
 | `.tb pool purge confirm` | The account-delete permission (the same right `.account delete` needs). `.tb pool purge` alone is a read-only preview and needs only GM. |
@@ -40,6 +40,8 @@ The pool owns its own accounts (`TBPOOL0001` ...) and characters. See [Managing 
 | `.tb pool prune confirm` | Remove them after re-checking the database. Requires the account-delete permission. |
 | `.tb pool purge` | Read-only preview of retiring the pool: how many pool characters a purge would delete, how many characters on the pool's accounts it would keep, and every fact that blocks it (a guild-claimed bot, an auction listing, guild gold, a player session, a `.tb pool create` job still running, a database read that did not answer). |
 | `.tb pool purge confirm` | Delete every ready pool character, one per world tick, after checking the same facts again. Accounts, hired companions, auction-house sellers, player characters and every character that is not a pool character stay. Records no new pool generation and refills nothing; the pool stays paused across restarts until `.tb pool start`. Requires the account-delete permission. |
+| `.tb pool pairs fix [dry]` | List pool bots whose race/class pair Forever does not offer, with counts per pair and the total. `fix` deletes and re-creates the eligible bots with valid pairs, one per world tick, using the reset's safety checks; guild-claimed, hired, mastered/owned, guilded and player-grouped bots are skipped and logged with the reason. `fix dry` changes nothing. Needs the account-delete permission for `fix`. |
+| `.tb pool purse fix [dry]` | Clamp every ready pool bot's carried gold to the upper bound of its level's starting-purse curve (`AiPlayerbot.PoolStartingPurseCurve` with `AiPlayerbot.PoolStartingPurseSpreadPercent`). `fix` writes the new balances (online bots at once, offline bots in the characters table) and logs each bot and the total removed; `fix dry` only prints what it would do. Guild-claimed, hired, owned, bound and auction-house system characters are skipped. |
 | `.tb pool start` | Start the login scheduler (also restarts one that is draining, and clears the pause a purge left). |
 | `.tb pool stop` | Drain every pool bot, at five logouts per second. A bot in a running battleground is held until its match ends or `TortoiseBots.Bg.MaxMinutes`. |
 | `.tb pool status` | One status block: scheduler state and target, online bots and factions, pool size, returns due, battleground holds, logins in the last minute, the drain queue, the last pass cost, and the reset line `reset=... phase=... targets=... applied=...`. With the day rhythm on it adds `rhythm=on hour=03 pct=30 goal=12 effective=12 walking=0`: the server-local hour (or the pinned one), the curve's percent, the curve's goal, the effective target the pass plans with, and the bots walking out. |
@@ -90,6 +92,7 @@ The switch `AiPlayerbot.AhBot.Enabled = 0` stops new work: existing listings sta
 | `.tb ignore <bot\|party> [add\|remove\|list] ...` | Keep the commander's bots off named mobs or entries. |
 | `.tb revive <bot>` | Revive a dead bot. |
 | `.tb tele <bot> ...`, `.tb enter <bot\|party> ...` | Teleport a bot, or send it into an instance through its client area trigger or, with `TortoiseBots.Run.EnterServerAreaTriggers = 1`, through its server area trigger (the trigger's own conditions and flags are checked per bot on its map and phase, the bot walks into the spawn's real shape and the core's trigger moves it; the leader goes first, and a party member waits outside the shape and is released only into the instance the core would select for it when that is its leader's). |
+| `.tb enter <bot\|party [leader]> map 2959 object 656283 [key <item>]` | Gather at the Sewer Grate before starting the run. Each bot clicks the same object after the previous bot lands in the expected copy. The leader goes first unless carrying the only shared key. Pass the key item to keep one carrier outside until last. No direct transfer. |
 | `.tb travel <bot\|party [leader]> <map> <x> <y> <z> \| stop` | Walk/ride a bot or party to a real world coordinate using the travel system (including lifts, transports and cross-map routes) until within 5 yd off any transport, or stop an active `.tb travel` trip; logs `TbTravel` events (`started`, `arrived`, `given-up`) in `bot_events.csv`. |
 
 ## Dungeon fill and battlegrounds

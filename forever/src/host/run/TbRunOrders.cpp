@@ -1016,6 +1016,9 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     // runs) and keeps the tank's pull handoff across its reset.
     if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)
         batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);
+    // The member recall walk keeps its member's hold through the fight while the recall is live (TbOrders.cpp LiftRunHoldInFight).
+    if (ctx.runRec && !ctx.runRec->run.standHoldRecallSentWalk.empty() && order == ctx.runRec->run.standHoldRecallSentWalk)
+        batch.Back().recallToken = DungeonRun::StandHoldRecallToken(ctx.runRec->run);
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
@@ -1582,6 +1585,10 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
             return DoPartyWide(ctx, party, order, nowMs, [&](Player* bot) { return std::string((ctx.fromRun && bot == party.lead && ctx.commander.IsEmpty()) ? "stay" : "follow"); });
         case od::Verb::Hold:
             return DoPartyWide(ctx, party, order, nowMs, [](Player*) { return std::string("hold"); });
+        case od::Verb::Portal:
+            if (!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty())
+                return Refuse("unsupported", "Only a bot-led run may use a party portal.");
+            return tasks::UsePortal(*ctx.runRec, party.lead, party.bots, p.word == "portal-gather");
         case od::Verb::ReviveParty:
             return DoReviveParty(ctx, party, order, nowMs);
         case od::Verb::Cc:
@@ -1589,7 +1596,7 @@ OrderAnswer IssueOrder(Party const& ctx, std::string const& order, uint32 nowMs,
         case od::Verb::CcClear:
             return DoCcClear(ctx.runRec, ctx, party, p);
         // S9 (O9): the object, loot, use-item and loot-method orders are the task module's (TbRunTasks.cpp). A `use <item> <bot>`
-        // with no target is the run's own use_item step (the item is cast from the carrier's bags); at the console the item
+        // with no target uses the current row to choose the carrier’s stand; at the console the item
         // form stays refused (TbCmdTasks) and only an object use, with a resolved target, comes this way.
         case od::Verb::Open:
         case od::Verb::Loot:

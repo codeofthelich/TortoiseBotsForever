@@ -22,6 +22,7 @@
 #include "GenericActions.h"
 #include "../../../../runtime/AttackOrderPolicy.h"
 #include "../../../../runtime/PetEngagePolicy.h"
+#include "../../../../runtime/policy/pet/PetAttackTargetPolicy.h"
 
 using namespace ai;
 
@@ -215,6 +216,55 @@ bool AttackRTITargetAction::isUseful()
     return true;
 }
 
+namespace
+{
+Unit* UsablePetAttackTarget(PlayerbotAI* ai, Player* bot, Unit* unit)
+{
+    if (!ai || !bot || !unit || !unit->IsInWorld() || unit->GetMap()!=bot->GetMap() || !unit->IsAlive() ||
+        unit==bot || !bot->IsValidAttackTarget(unit) || sServerFacade.IsFriendlyTo(bot,unit))
+        return nullptr;
+    return unit;
+}
+
+}
+
+Unit* ai::PetAttackTarget(PlayerbotAI* ai)
+{
+    if (!ai) return nullptr;
+    Player* bot=ai->GetBot();
+    if (!bot || !bot->IsInWorld() || !bot->GetMap()) return nullptr;
+    Player* master=ai->GetMaster();
+    if (master==bot) master=nullptr;
+    Player* tank=nullptr;
+    if (Group* group=bot->GetGroup())
+        for (Player* member: LiveGroupMembers(group))
+        {
+            if (!member || member==bot || !member->IsAlive() || member->GetMap()!=bot->GetMap()) continue;
+            if (PlayerbotAI::IsTank(member)) { tank=member; break; }
+        }
+    Unit* current=UsablePetAttackTarget(ai,bot,ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get());
+    Unit* masterVictim=master?UsablePetAttackTarget(ai,bot,master->GetVictim()):nullptr;
+    Unit* masterSelected=master?UsablePetAttackTarget(ai,bot,ai->GetUnit(master->GetTarget())):nullptr;
+    Unit* tankVictim=tank?UsablePetAttackTarget(ai,bot,tank->GetVictim()):nullptr;
+    Unit* tankSelected=tank?UsablePetAttackTarget(ai,bot,ai->GetUnit(tank->GetTarget())):nullptr;
+    TortoiseBots::pet::PetAttackTargetFacts facts;
+    facts.currentTargetUsable=current!=nullptr;
+    facts.masterVictimUsable=masterVictim!=nullptr;
+    facts.masterSelectedUsable=masterSelected!=nullptr;
+    facts.tankVictimUsable=tankVictim!=nullptr;
+    facts.tankSelectedUsable=tankSelected!=nullptr;
+    switch (TortoiseBots::pet::PickPetAttackTarget(facts))
+    {
+        case TortoiseBots::pet::PetAttackTargetPick::CurrentTarget: return current;
+        case TortoiseBots::pet::PetAttackTargetPick::MasterVictim: return masterVictim;
+        case TortoiseBots::pet::PetAttackTargetPick::MasterSelected: return masterSelected;
+        case TortoiseBots::pet::PetAttackTargetPick::TankVictim: return tankVictim;
+        case TortoiseBots::pet::PetAttackTargetPick::TankSelected: return tankSelected;
+        case TortoiseBots::pet::PetAttackTargetPick::None: return nullptr;
+    }
+    return nullptr;
+}
+
 bool AttackAction::CanPetAttack(PlayerbotAI* ai, Pet* pet, Unit* target)
 {
     if (!ai || !pet || !pet->IsAlive())
@@ -388,21 +438,79 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
         // is still to come, or the first swing breaks the stealth before the
         // Pounce/Ravage rows get a tick. The idle "melee" action re-arms the
         // swing once the opener has spent the aura.
+        const bool stealthedStrategy = ai->HasStrategy("stealthed", BotState::BOT_STATE_COMBAT);
         StealthOpenerFacts openerFacts;
-        openerFacts.hasStealthKit = bot->GetClass() == CLASS_DRUID &&
-            ai->HasStrategy("stealth dps feral pve", BotState::BOT_STATE_COMBAT);
-        if (openerFacts.hasStealthKit)
+        if (bot->GetClass() == CLASS_DRUID)
         {
-            openerFacts.hasProwlSpell = ai->HasSpell("prowl");
-            openerFacts.spellReady = sServerFacade.IsSpellReady(bot, 5215);
-            openerFacts.hasAura = ai->HasAura("prowl", bot);
-            openerFacts.inCombat = sServerFacade.IsInCombat(bot);
-            openerFacts.hasFightTarget = target != nullptr;
-            // The same WSG-flag refusal CastProwlAction applies: holding the swing for a prowl the
-            // action will not cast would leave a flag carrier unable to defend itself.
-            openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
+            openerFacts.hasStealthKit = stealthedStrategy ||
+                ai->HasStrategy("stealth dps feral pve", BotState::BOT_STATE_COMBAT);
+            if (openerFacts.hasStealthKit)
+            {
+                openerFacts.knowsOpener = KnowsStealthOpener(StealthOpenerClass::Druid,
+                    [this](char const* spell) { return ai->HasSpell(spell); });
+                openerFacts.hasProwlSpell = ai->HasSpell("prowl");
+                openerFacts.spellReady = sServerFacade.IsSpellReady(bot, 5215);
+                openerFacts.hasAura = ai->HasAura("prowl", bot) || stealthedStrategy;
+                openerFacts.inCombat = sServerFacade.IsInCombat(bot);
+                openerFacts.hasFightTarget = target != nullptr;
+                // The same WSG-flag refusal CastProwlAction applies: holding the swing for a prowl the
+                // action will not cast would leave a flag carrier unable to defend itself.
+                openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
+            }
         }
+        else if (bot->GetClass() == CLASS_ROGUE)
+        {
+            openerFacts.hasStealthKit = stealthedStrategy || ai->HasStrategy("stealth", BotState::BOT_STATE_COMBAT);
+            if (openerFacts.hasStealthKit)
+            {
+                openerFacts.knowsOpener = KnowsStealthOpener(StealthOpenerClass::Rogue,
+                    [this](char const* spell) { return ai->HasSpell(spell); });
+                openerFacts.hasProwlSpell = ai->HasSpell("stealth");
+                openerFacts.spellReady = sServerFacade.IsSpellReady(bot, 1784);
+                openerFacts.hasAura = ai->HasAura("stealth", bot) || stealthedStrategy;
+                openerFacts.inCombat = sServerFacade.IsInCombat(bot);
+                openerFacts.hasFightTarget = target != nullptr;
+                openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
+            }
+        }
+
+        const uint32_t nowMs = WorldTimer::getMSTime();
+        if (!target)
+        {
+            stealthHoldTarget.Clear();
+            stealthHoldSinceMs = 0;
+        }
+        else if (stealthHoldTarget != target->GetGUID())
+        {
+            stealthHoldTarget = target->GetGUID();
+            stealthHoldSinceMs = 0;
+        }
+
+        const bool holdWanted = StealthHoldWanted(openerFacts);
+        if (!holdWanted)
+        {
+            stealthHoldSinceMs = 0;
+            stealthHoldTarget.Clear();
+        }
+        else if (!stealthHoldSinceMs)
+        {
+            stealthHoldSinceMs = nowMs ? nowMs : 1;
+        }
+        openerFacts.holdElapsedMs = stealthHoldSinceMs ? nowMs - stealthHoldSinceMs : 0;
+
         const bool stealthOpenerPending = HoldsSwingForStealth(openerFacts);
+        const bool stealthHoldActive = KeepsStealthHold(openerFacts);
+        if (stealthedStrategy && !stealthHoldActive)
+        {
+            // No known opener, or the hold timed out: leave stealth and let the
+            // normal rotation and swing take over.
+            ai->ChangeStrategy("-stealthed", BotState::BOT_STATE_COMBAT);
+            ai->ChangeStrategy("-stealthed", BotState::BOT_STATE_NON_COMBAT);
+            if (bot->GetClass() == CLASS_DRUID && ai->HasAura("prowl", bot))
+                ai->RemoveAura("prowl");
+            else if (bot->GetClass() == CLASS_ROGUE && ai->HasAura("stealth", bot))
+                ai->RemoveAura("stealth");
+        }
 
         if (ai->CanMove(true) && !sServerFacade.isInFront(bot, target, sPlayerbotAIConfig.sightDistance, CAST_ANGLE_IN_FRONT))
         {
@@ -413,7 +521,7 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
 
         // Don't attack target if it is waiting for attack, in stealth, or
         // still has its stealth opener to land.
-        if (!ai->HasStrategy("stealthed", BotState::BOT_STATE_COMBAT) && !isWaitingForAttack && !stealthOpenerPending)
+        if (!stealthHoldActive && !isWaitingForAttack && !stealthOpenerPending)
         {
             ai->PlayAttackEmote(1);
             // The second argument arms the auto-attack state (UNIT_STATE_MELEE_ATTACKING),

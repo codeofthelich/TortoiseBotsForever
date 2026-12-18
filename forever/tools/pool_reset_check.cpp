@@ -33,6 +33,9 @@
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
 #include "runtime/ClaimLifecycle.h"
+#include "runtime/HireLifecycle.h"
+#include "host/hire/TbHireAccounts.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -67,7 +70,13 @@ void Reset()
     fakeLogouts.clear();
     fakeDeletes.clear();
     fakeConnectedPlayers.clear();
+    fakePlayerObjects.clear();
     fakeSessions.clear();
+    fakeOwnedBots.clear();
+    fakeBotMasters.clear();
+    TortoiseBots::fakeClaimedBots.clear();
+    TortoiseBots::fakeHiredBots.clear();
+    TortoiseBots::hire::fakeHireAccounts.clear();
     TortoiseBots::fakeBotNames.clear();
     TortoiseBots::fakeBotNameIndex = 0;
     fakeAuthDown = false;
@@ -92,7 +101,8 @@ void Reset()
     pool::Reset::Shutdown();
 }
 
-void SeedPoolCharacter(std::string const& username, uint32 accountId, std::string const& name, uint64 guid, std::string const& stamp)
+void SeedPoolCharacter(std::string const& username, uint32 accountId, std::string const& name, uint64 guid, std::string const& stamp,
+    uint8 race = 1, uint8 klass = 1)
 {
     fakeAccounts.push_back(FakeAccount{ accountId, username, stamp });
     fakeNextAccountId = std::max(fakeNextAccountId, accountId + 1);
@@ -110,14 +120,14 @@ void SeedPoolCharacter(std::string const& username, uint32 accountId, std::strin
     row.hasGuid = true;
     row.guid = guid;
     row.accountId = accountId;
-    row.race = 1;
-    row.klass = 1;
+    row.race = race;
+    row.klass = klass;
     row.gender = 0;
     row.state = "ready";
     row.created = 1;
     CharacterDatabase.characters.push_back(row);
 
-    CharacterDatabase.coreCharacters.push_back(FakePoolDatabase::CoreCharacterRow{ name, guid, accountId, false });
+    CharacterDatabase.coreCharacters.push_back(FakePoolDatabase::CoreCharacterRow{ name, guid, accountId, false, false, race, klass });
 }
 
 // A real player's account and character: no registry row anywhere.
@@ -692,6 +702,54 @@ void TestPurgeRefusesWhileACreationRuns()
     CHECK(fakeDeletes.size() == deletesBefore);
 }
 
+// #1285: `.tb pool pairs fix [dry]` lists pool bots with a disallowed pair, skips guarded ones with a reason, and repairs
+// only the eligible ready pool rows (delete through the reset path, then recreate with a valid pair).
+void TestPairsFixRepairsOnlyEligiblePoolBots()
+{
+    Reset();
+    SeedPoolCharacter("TBPOOL0001", 1, "Badmage", 101, kStampOne, 6, 8);      // Tauren Mage: Forever does not offer it
+    SeedPoolCharacter("TBPOOL0002", 2, "Goodbot", 102, kStampTwo, 1, 1);      // Human Warrior: valid
+    SeedPoolCharacter("TBPOOL0003", 3, "Badclaim", 103, "ABCDEF0123456789", 6, 8);
+    SeedPoolCharacter("TBPOOL0004", 4, "Badguild", 104, "1111222233334444", 6, 8);
+    SeedPoolCharacter("TBPOOL0005", 5, "Badmaster", 105, "5555666677778888", 6, 8);
+    TortoiseBots::fakeClaimedBots = { 103 };
+    CharacterDatabase.guildMembers.push_back(FakePoolDatabase::GuildMemberRow{ 9, 104 });
+    fakeBotMasters[105] = 900;
+    RefillNames(4);
+
+    pool::Reset::PairsFixReport const dry = pool::Reset::FixPairs(true);
+    CHECK(dry.ok && dry.dryRun && !dry.started);
+    CHECK(dry.scanned == 5 && dry.bad == 4 && dry.targets == 1 && dry.skipped == 3);
+    CHECK(dry.pairLines.size() == 1);
+    if (!dry.pairLines.empty())
+        CHECK(dry.pairLines[0].find("Tauren Mage") != std::string::npos);
+    CHECK(fakeDeletes.empty());
+    CHECK(!pool::Reset::Active());
+    CHECK(HasCoreCharacter(101) && HasCoreCharacter(103) && HasCoreCharacter(104) && HasCoreCharacter(105));
+
+    pool::Reset::PairsFixReport const repair = pool::Reset::FixPairs(false);
+    CHECK(repair.ok && repair.started && repair.targets == 1);
+    CHECK(pool::Reset::Active());
+    RunToCompletion();
+    CHECK(!pool::Reset::Active());
+    CHECK(fakeDeletes.size() == 1 && fakeDeletes[0] == 101);
+    CHECK(!HasCoreCharacter(101));
+    CHECK(HasCoreCharacter(102) && HasCoreCharacter(103) && HasCoreCharacter(104) && HasCoreCharacter(105));
+
+    RunCreation();
+    CHECK(!pool::Creating());
+    bool foundReplacement = false;
+    for (FakePoolDatabase::CoreCharacterRow const& row : CharacterDatabase.coreCharacters)
+    {
+        if (row.name != "Refill0")
+            continue;
+        foundReplacement = true;
+        CHECK(TortoiseBots::world::IsForeverPair(row.race, row.klass));
+    }
+    CHECK(foundReplacement);
+    CHECK(HasCoreCharacter(103) && HasCoreCharacter(104) && HasCoreCharacter(105));
+}
+
 int main()
 {
     TestStartupRefillResumesAShortPool();
@@ -720,6 +778,7 @@ int main()
     TestAnEmptyPoolStillRecordsTheGeneration();
     TestAReconciledLineageClaimRecordsItsLineageRow();
     TestAnOldCharacterTableGetsTheClaimColumns();
+    TestPairsFixRepairsOnlyEligiblePoolBots();
 
     if (g_fail)
     {

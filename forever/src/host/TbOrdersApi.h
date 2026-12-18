@@ -50,6 +50,7 @@ struct OrderSpec
     float launchX = 0, launchY = 0, launchZ = 0;
     bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;
+    bool precisePoint = false; // come: the item circle is smaller than the stay arrival range
     bool disengage = false;     // come: a fall back. Stops the swing, the cast and the pet's attack, and holds the bot passive on the way.
     bool placed = false;        // come: a placement's own order (`.tb cmd place`). Only this one keeps the combat-time behaviour: no Reset mid-fight and no `stay` in the combat state.
     bool keepCombatStay = false; // come: keep `stay` in the combat state too (a combat-time walk that still needs the stay trigger, e.g. the fight-back member retreat)
@@ -60,6 +61,9 @@ struct OrderSpec
     // come: the run's stand-pull tank walk back (DungeonRun::StandHoldWalkToken, #1016). At execution the order is dropped (`fail:cancelled`) when its hold is no
     // longer the run's live one, and the Reset it makes keeps the tank's pull handoff (current target, attack target, selection). 0: any other come.
     uint32 standHoldToken = 0;
+    // come: the run's member recall walk (DungeonRun::StandHoldRecallToken). While that recall is live the member's hold keeps its combat
+    // movement through the fight (TbOrders.cpp LiftRunHoldInFight); 0: any other come.
+    uint32 recallToken = 0;
     uint32 standReturnToken = 0; // come/follow: the firing-stand return move's token (DungeonRun::StandReturnMoveToken); 0 = any other order
     // come: the tighter stay range this walk's order asked for (DungeonRun::WithStayRange; 0 = the follow range). The bot's stay walk judges arrival
     // by it for this order's stay point only (TortoiseBots::StayWalkSetRange).

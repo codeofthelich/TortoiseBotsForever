@@ -56,7 +56,8 @@ The bot verifies that the target does not have the *Weakened Soul* debuff before
 <summary>Healer off-spec damage and wand stops</summary>
 
 - **Off-spec DPS:** Enabled by default via the `offdps` strategy (`AiPlayerbot.EnableOffSpecStrategies`) per [healer off-DPS rules](overview.md#shared-bot-behaviors), casting *Shadow Word: Pain*, *Holy Fire*, *Smite*, *Starshards* (only above 50% mana and beyond 15 yards), or *Mind Blast* (*Holy Nova* into packed melee) against engaged mobs.
-- **Wand Stops:** The bot stops wanding as soon as a heal or a nuke needs the cast window. A separate `wand blocks cc` trigger stops wanding while a *Shackle Undead* cast is queued. A Holy or Discipline priest in a group checks every moment while it wands (not once per shot), so it stops the wand and heals within one wand swing of a hit.
+- **Wand threshold and finish:** Below `AiPlayerbot.LowMana` (default 15 %) a shadow priest wands as its main damage, keeping mana for heals, shields and emergencies; solo, a mob within three wand hits dies to the wand instead of another nuke. Healer priests keep their `healer should wand` rules (heals always outrank the wand) and use `AiPlayerbot.HealerWandManaPct` for their reserve.
+- **Wand Stops:** Healing or casting breaks the running wand by itself; the bot stops a healer's wand as soon as somebody needs a heal, the wand's mob is not engaged, or the run leader keeps the healer to heals. A `wand blocks cc` trigger also covers a queued *Shackle Undead*.
 
 </details>
 
