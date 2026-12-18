@@ -408,6 +408,57 @@ static void TestDegenerate()
     CHECK(!FormationStationOwns(nanMemory, 2));
 }
 
+// A settled bot keeps its slot even when a party member overlaps it: the
+// collision step would push it off and the station would walk it back. The
+// slot protects only while the station holds it; real stacking with no
+// settled slot still unstackes.
+static void TestSettledSlotNotUnstackedByParty()
+{
+    FormationStationMemory memory;
+    unsigned int const formation = 9;
+    float const leaderX = 0.0f, leaderY = 0.0f;
+    float const slotX = 0.4f, slotY = 0.0f;
+    Tick(memory, formation, slotX, slotY, leaderX, leaderY, slotX, slotY, false, 1000);
+    CHECK(memory.settled && !memory.walking && !memory.gaveUp);
+
+    // The slot sits within collision distance of another party member.
+    CHECK(FormationStationHoldsSlot(memory, formation, 0, slotX, slotY));
+    CHECK(!CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX, slotY), true));
+
+    // Inside the hysteresis band the station still leaves the bot there.
+    CHECK(FormationStationHoldsSlot(memory, formation, 0, slotX + 1.2f, slotY));
+    CHECK(!CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX + 1.2f, slotY), true));
+
+    // Past the band the slot is not held: a party overlap pushes it again.
+    CHECK(!FormationStationHoldsSlot(memory, formation, 0, slotX + 1.6f, slotY));
+    CHECK(CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX + 1.6f, slotY), true));
+
+    // Another map or formation is not this slot.
+    CHECK(!FormationStationHoldsSlot(memory, formation, 1, slotX, slotY));
+    CHECK(!FormationStationHoldsSlot(memory, formation + 1, 0, slotX, slotY));
+
+    // Real stacking with no settled slot (two bots on the same spot) still unstackes.
+    FormationStationMemory noSlot;
+    CHECK(!FormationStationHoldsSlot(noSlot, formation, 0, 0.0f, 0.0f));
+    CHECK(CollisionUnstackAllowed(FormationStationHoldsSlot(noSlot, formation, 0, 0.0f, 0.0f), true));
+
+    // A non-party unit inside a held slot still unstackes.
+    CHECK(CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX, slotY), false));
+
+    // A bot walking onto its slot is held once it reaches the hysteresis band;
+    // one still approaching and a slot the station gave up on are not held.
+    FormationStationMemory walking = memory;
+    walking.walking = true;
+    walking.settled = false;
+    walking.slotX = slotX;
+    walking.slotY = slotY;
+    CHECK(FormationStationHoldsSlot(walking, formation, 0, slotX, slotY));
+    CHECK(!FormationStationHoldsSlot(walking, formation, 0, slotX + 3.0f, slotY));
+    FormationStationMemory gaveUp = memory;
+    gaveUp.gaveUp = true;
+    CHECK(!FormationStationHoldsSlot(gaveUp, formation, 0, slotX, slotY));
+}
+
 int main()
 {
     std::printf("Starting TortoiseBots formation station policy tests...\n");
@@ -460,6 +511,7 @@ int main()
     TestFormationChangeStartsOver();
     TestOwnership();
     TestDegenerate();
+    TestSettledSlotNotUnstackedByParty();
 
     std::printf("All %d formation station policy checks passed.\n", checks);
     return 0;

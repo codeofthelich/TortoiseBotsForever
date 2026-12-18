@@ -376,4 +376,29 @@ namespace ai
     {
         return memory.walking && memory.formation == formation && memory.slotFresh;
     }
+
+    // Whether the station holds the bot on (or within the hysteresis band of)
+    // its slot. A bot there has been told to stand on the slot (the station
+    // will not walk it until it passes kEnter), so a party member standing on
+    // the slot must not push it off and have the station walk it back. A
+    // station that gave up, or a bot far from its slot, does not hold it.
+    inline bool FormationStationHoldsSlot(FormationStationMemory const& memory, unsigned int formation,
+        unsigned int botMap, float botX, float botY)
+    {
+        if (memory.formation != formation || memory.gaveUp || memory.slotMap != botMap)
+            return false;
+        if (!memory.settled && !memory.walking)
+            return false;
+        float const slotX = memory.walking ? memory.slotX : memory.settleSlotX;
+        float const slotY = memory.walking ? memory.slotY : memory.settleSlotY;
+        return FormationStationDistance(botX, botY, slotX, slotY) <= kFormationStationEnterYd;
+    }
+
+    // Whether a collision with another unit should unstack the bot. A party
+    // member overlapping a slot the station holds does not push it off; real
+    // stacking with no settled slot (or with a non-party unit) still unstackes.
+    inline bool CollisionUnstackAllowed(bool stationHoldsSlot, bool otherPartyOrLeader)
+    {
+        return !(stationHoldsSlot && otherPartyOrLeader);
+    }
 }

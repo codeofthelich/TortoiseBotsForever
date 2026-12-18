@@ -19,6 +19,7 @@ FOLLOW_ACTIONS = (ROOT / "ai/playerbot/strategy/actions/FollowActions.cpp").read
 CHOOSE_RPG = (ROOT / "ai/playerbot/strategy/actions/ChooseRpgTargetAction.cpp").read_text()
 MOVE_RPG = (ROOT / "ai/playerbot/strategy/actions/MoveToRpgTargetAction.cpp").read_text()
 CONFIG = (ROOT / "ai/playerbot/PlayerbotAIConfig.cpp").read_text()
+COLLISION_VALUE = (ROOT / "ai/playerbot/strategy/values/CollisionValue.cpp").read_text()
 
 
 class FollowDeadZoneWiringTest(unittest.TestCase):
@@ -55,6 +56,15 @@ class CompanionInstanceGateWiringTest(unittest.TestCase):
         self.assertIn("CompanionFieldErrandBlockedByInstance(ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr,",
                       MOVEMENT)
         self.assertGreaterEqual(MOVEMENT.count("CompanionFieldErrandBlockedByInstance"), 2)
+
+
+class CollisionSlotWiringTest(unittest.TestCase):
+    def test_collision_value_respects_a_held_formation_slot_for_party(self):
+        self.assertIn("FormationStationHoldsSlot(station, formation->GetSerial(),", COLLISION_VALUE)
+        self.assertIn("CollisionUnstackAllowed(stationHoldsSlot, partyOrLeader)", COLLISION_VALUE)
+        self.assertIn("group->IsMember(other->GetGUID())", COLLISION_VALUE)
+        self.assertIn("followTarget->GetGUID() == other->GetGUID()", COLLISION_VALUE)
+        self.assertIn('"collision", "self target"', MOVEMENT)
 
 
 class MovementReasonLogWiringTest(unittest.TestCase):
