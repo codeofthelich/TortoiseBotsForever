@@ -350,7 +350,7 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
         if (path.size() < 2 || !spot.isPathTo(path, 3.0f) || spot.IsGuardedHostileTownFor(bot))
             continue;
 
-        if (!MovementAction::LaunchLandWalk(bot, spot, false, nullptr, getName().c_str()))
+        if (!MovementAction::LaunchLandWalk(bot, spot, false, nullptr, "empty pick wander"))
             continue;
         if (AI_VALUE2(time_t, "manual time", "empty pick wander log") <= time(0))
         {
