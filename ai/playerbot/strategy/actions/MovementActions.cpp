@@ -766,7 +766,8 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // query the routes use (steep ground excluded, stairs allowed), and with no
 // real path the bot does not move. The point generator under the spline only
 // marks a walk in flight and re-paths in the core when the bot's speed changes.
-bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk, uint32* pathTypeOut)
+bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk, uint32* pathTypeOut,
+    char const* actionName)
 {
     WorldPosition botPos(bot);
     std::vector<WorldPosition> path = endPos.getPathStepFrom(botPos, bot);
