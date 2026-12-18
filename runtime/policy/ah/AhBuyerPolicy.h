@@ -173,6 +173,7 @@ namespace ai
         uint64_t ahMoneyCopper = 0;   // free money for ah (deposit purse)
         uint64_t depositCopper = 0;   // cheapest deposit among the sellable gear
         uint32_t weakOrEmptySlots = 0;
+        bool underGeared = false; // TBF gear rating below the level norm (PvP-neutral)
         uint32_t sellableLootCount = 0;
     };
 
@@ -187,7 +188,7 @@ namespace ai
         bool const seller = in.sellableLootCount >= kAhMarketTripMinSellableLoot &&
             in.ahMoneyCopper >= in.depositCopper;
         bool const buyer = in.level >= kBuyerTripMinLevel &&
-            in.weakOrEmptySlots >= kAhMarketTripMinWeakSlots &&
+            (in.weakOrEmptySlots >= kAhMarketTripMinWeakSlots || in.underGeared) &&
             in.spendableCopper >= kBuyerTripMinSpareCopper;
         return seller || buyer;
     }

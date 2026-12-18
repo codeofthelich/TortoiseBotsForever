@@ -383,7 +383,7 @@ relates_to:
 | `AiPlayerbot.LowMana` | `15` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/GiveItemAction.h`, `ai/playerbot/strategy/druid/DruidActions.h` +8 more |
 | `AiPlayerbot.MediumMana` | `40` | int | yes | `ai/playerbot/HealerManaPolicy.h`, `ai/playerbot/policy/gear/TrinketUsePolicy.h`, `ai/playerbot/policy/pull/PullRegenPolicy.h` +16 more |
 | `AiPlayerbot.InnervateManaThreshold` | `25` | int | yes | `ai/playerbot/strategy/druid/DruidActions.h`, `ai/playerbot/strategy/druid/DruidInnervateHelper.h`, `ai/playerbot/strategy/druid/DruidTriggers.h` |
-| `AiPlayerbot.RandomGearMaxLevel` | `100` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbAutogear.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` +1 more |
+| `AiPlayerbot.RandomGearMaxLevel` | `100` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `ai/playerbot/strategy/actions/BuyAction.cpp`, `ai/playerbot/strategy/values/VendorValues.cpp` +3 more |
 | `AiPlayerbot.RandomGearMaxDiff` | `9` | int | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.RandomGearMaxItemLevelAboveLevel` | `1` | int | yes | `ai/playerbot/PlayerbotFactory.h`, `forever/src/host/TbAutogear.cpp`, `forever/src/host/gear/TbGearGen.cpp` |
 | `AiPlayerbot.HireGearMaxItemLevelAboveLevel` | `5` | int | yes | `ai/playerbot/PlayerbotFactory.h` |
@@ -486,7 +486,7 @@ relates_to:
 | `AiPlayerbot.AhMarketChanceBuy` | `100` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketBuyValue` | `80` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AhMarketMaxSpendPerBot` | `0` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
-| `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel` | `5` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
+| `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel` | `5` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `ai/playerbot/strategy/actions/BuyAction.cpp`, `ai/playerbot/strategy/values/VendorValues.cpp` +1 more |
 | `AiPlayerbot.AhMarketMaxSpendPercent` | `25` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketVariance` | `10` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AhBot.AccountName` | `TBAHBOT` | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp`, `forever/src/host/pool/TbPoolPurse.cpp` |
