@@ -66,6 +66,78 @@ int main()
     // A second tank or healer claim does not eat a slot it does not have; the excess is ignored.
     CHECK(Slots(lfg::MissingSlots(lfg::RoleTank, { lfg::RoleTank, lfg::RoleTank })) == "healer,dps,dps,dps");
 
+    // ---- the player's role and the other humans' roles take their slots ----
+    CHECK(Slots(lfg::MissingSlots(lfg::RoleTank, { lfg::RoleHealer })) == "dps,dps,dps");
+    CHECK(Slots(lfg::MissingSlots(lfg::RoleHealer, { lfg::RoleTank })) == "dps,dps,dps");
+    CHECK(Slots(lfg::MissingSlots(lfg::RoleDps, { lfg::RoleTank, lfg::RoleHealer })) == "dps,dps");
+    CHECK(Slots(lfg::MissingSlots(lfg::RoleTank, { lfg::RoleHealer, lfg::RoleDps })) == "dps,dps");
+    CHECK(Slots(lfg::MissingSlots(lfg::RoleHealer, { lfg::RoleTank, lfg::RoleDps })) == "dps,dps");
+
+    // ---- role sources: LFG/listing role, party role, remembered solo SetRole, spec, then dps ----
+    CHECK(lfg::ValidCoreRoleBits(lfg::CoreRoleLeader | lfg::CoreRoleTank | lfg::CoreRoleHealer | lfg::CoreRoleDamage));
+    CHECK(lfg::ValidCoreRoleBits(0));
+    CHECK(!lfg::ValidCoreRoleBits(0x10));
+    {
+        lfg::RoleSources none;
+        CHECK(lfg::ResolveRole(none) == lfg::RoleDps);
+
+        lfg::RoleSources spec;
+        spec.spec = lfg::RoleHealer;
+        CHECK(lfg::ResolveRole(spec) == lfg::RoleHealer);
+
+        lfg::RoleSources solo;               // CMSG_SET_ROLE remembered while solo (group absent)
+        solo.remembered = lfg::RoleTank;
+        solo.spec = lfg::RoleDps;
+        CHECK(lfg::ResolveRole(solo) == lfg::RoleTank);
+
+        lfg::RoleSources party;              // party role icon (Group::GetLfgRoles)
+        party.group = lfg::RoleHealer;
+        party.spec = lfg::RoleDps;
+        CHECK(lfg::ResolveRole(party) == lfg::RoleHealer);
+
+        lfg::RoleSources lfgRole;            // role ticked in the Group Finder window / listing
+        lfgRole.lfg = lfg::RoleTank;
+        lfgRole.group = lfg::RoleHealer;
+        lfgRole.remembered = lfg::RoleDps;
+        lfgRole.spec = lfg::RoleDps;
+        CHECK(lfg::ResolveRole(lfgRole) == lfg::RoleTank);
+    }
+
+    // ---- the role poll pick: forced, natural, no human tank/healer duplicate, class fallback ----
+    {
+        lfg::RolePollFacts facts;
+        facts.classId = 11;                  // feral druid
+        facts.naturalRoles = lfg::RoleTank;
+        CHECK(lfg::PickRoleForPoll(facts) == lfg::RoleTank);
+        facts.heldByHumans = lfg::RoleTank;
+        CHECK(lfg::PickRoleForPoll(facts) == lfg::RoleDps);   // player tank -> feral druid dps
+
+        facts.forcedRole = lfg::RoleTank;    // an explicit .tb role order wins
+        CHECK(lfg::PickRoleForPoll(facts) == lfg::RoleTank);
+
+        lfg::RolePollFacts priest;
+        priest.classId = 5;                  // priest
+        priest.naturalRoles = lfg::RoleHealer;
+        priest.heldByHumans = lfg::RoleHealer;
+        CHECK(lfg::PickRoleForPoll(priest) == lfg::RoleDps);
+
+        lfg::RolePollFacts mage;
+        mage.classId = 8;                    // mage
+        mage.naturalRoles = lfg::RoleDps;
+        mage.heldByHumans = lfg::RoleDps;
+        CHECK(lfg::PickRoleForPoll(mage) == lfg::RoleDps);    // damage has three seats
+
+        lfg::RolePollFacts naturalChoice;
+        naturalChoice.classId = 1;           // warrior
+        naturalChoice.naturalRoles = lfg::RoleTank | lfg::RoleDps;
+        naturalChoice.heldByHumans = lfg::RoleTank;
+        CHECK(lfg::PickRoleForPoll(naturalChoice) == lfg::RoleDps);
+
+        lfg::RolePollFacts noNatural;
+        noNatural.classId = 8;
+        CHECK(lfg::PickRoleForPoll(noNatural) == lfg::RoleDps);
+    }
+
     // ---- one refusal at a time, from an otherwise eligible tank ----
     {
         struct Case { char const* what; void (*spoil)(lfg::CandidateFacts&); lfg::Refusal expected; };

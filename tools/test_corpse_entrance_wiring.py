@@ -84,7 +84,7 @@ class CorpseEntranceWiringTest(unittest.TestCase):
         self.assertIn("if (!bot->FindMap())", timeout)
         self.assertLess(timeout.index("bot->ResurrectPlayer(0.5f, false);"), timeout.index("bot->TeleportTo("))
         self.assertIn("bot->SpawnCorpseBones();", timeout)
-        self.assertEqual(ACTION.count("sObjectMgr->GetMapEntranceTrigger("), 1)
+        self.assertEqual(find.count("sObjectMgr->GetMapEntranceTrigger("), 1)  # once in this path; MapEntranceFallbackDoor (a6bcdb7f2) has its own call
 
     def test_the_release_answers_the_door_nearest_the_body(self):
         # The pick runs before the corpse is woken, because waking drops the corpse and its position.

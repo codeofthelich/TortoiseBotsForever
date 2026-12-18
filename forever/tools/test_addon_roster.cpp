@@ -139,11 +139,13 @@ int main()
         CHECK(roster::VerbsBegin(41) == "TBM:VERBS_BEGIN|41");
         CHECK(roster::VerbsBegin(0) == "TBM:VERBS_BEGIN|0");
         CHECK(std::string(roster::kVerbsEnd) == "TBM:VERBS_END");
-        CHECK(roster::CapsLine(roster::CapsFor({}, false)) == "TBM:CAPS|claimed-roster");
+        CHECK(roster::CapsLine(roster::CapsFor({}, false)) == "TBM:CAPS|claimed-roster,min-addon=1.1.0");
+        CHECK(roster::MinAddonCap() == "min-addon=1.1.0");
+        CHECK(roster::CapsLine(roster::CapsFor({}, true)) == "TBM:CAPS|claimed-roster,min-addon=1.1.0,tb-gm");
         CHECK(roster::CapsLine(roster::CapsFor({ "engage", "flee", "pull-seconds" }, false)) ==
-            "TBM:CAPS|claimed-roster,engage,flee,pull-seconds");
+            "TBM:CAPS|claimed-roster,min-addon=1.1.0,engage,flee,pull-seconds");
         CHECK(roster::CapsLine(roster::CapsFor({ "engage", "flee", "pull-seconds" }, true)) ==
-            "TBM:CAPS|claimed-roster,engage,flee,pull-seconds,tb-gm");
+            "TBM:CAPS|claimed-roster,min-addon=1.1.0,engage,flee,pull-seconds,tb-gm");
         CHECK(roster::JoinTokens({}) == "");
     }
 

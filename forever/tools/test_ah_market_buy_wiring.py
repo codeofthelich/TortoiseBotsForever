@@ -42,10 +42,24 @@ def check_buy_wiring(pure, source, seller, host_h, host_cpp, action):
                      "sPlayerbotAIConfig.ahMarketBuyer", "sPlayerbotAIConfig.ahMarketChanceBuy",
                      "sPlayerbotAIConfig.ahMarketMaxOperations", "sPlayerbotAIConfig.ahMarketBudgetUs",
                      "sPlayerbotAIConfig.ahMarketMaxSpendPerBot",
+                     "sPlayerbotAIConfig.ahMarketMaxSpendPercent",
+                     "sPlayerbotAIConfig.ahMarketBuyMaxItemLevelAboveLevel",
+                     "GearEffectiveRequiredLevel",
+                     "GearItemIsPvp", "GearItemIsRaid",
+                     "IsBuyOfferEligible(in)", "IsBuyCandidate(in)", "IsUpgradeFor(",
+                     "ItemUsageValue::GetPreferredEquipSlot",
                      "ITEM_USAGE_EQUIP",
+                     "\" slot=\"", "\" old_ilvl=\"", "->",
                      "FindNearestFactionAuctioneer"):
         if required not in source:
             raise AssertionError(f"TbHostAhMarketBuy.cpp missing {required}")
+    # The buyer examines every item of the page cheaply before spending a probe, instead of stopping at 8 item ids.
+    loop = source[source.index("std::vector<PageItem> const items = GroupPage(page);"):]
+    loop = loop[:loop.index("LogInfo(std::string(\"[W8] ah-market-buy bot=\") + buyer->GetName() + \" chance=\"")]
+    if "++scanned;" not in loop or "++probed;" not in loop:
+        raise AssertionError("the page scan must count examined items separately from probed candidates")
+    if "if (scanned >= kBuyCandidatesPerPage)" in loop:
+        raise AssertionError("the cheap page scan must not stop after kBuyCandidatesPerPage item ids")
     for forbidden in ("AddAuction(", "RemoveAuction(", "Item::CreateItem", "->TeleportTo(", "WorldDatabase"):
         if forbidden in source:
             raise AssertionError(f"TbHostAhMarketBuy.cpp must not use {forbidden}")
@@ -69,6 +83,10 @@ def check_buy_wiring(pure, source, seller, host_h, host_cpp, action):
         raise AssertionError("TbHostAuction.cpp must define FactionHouseId")
     if "in.isNeededMatOrExplicit = true;" not in action:
         raise AssertionError("AhBidAction must keep buying the scanned item within its ceiling")
+    if "DoSpecificAction(\"equip upgrades\"" not in action:
+        raise AssertionError("the AH buy action must equip a bought upgrade at once")
+    if "AhMarketGearSellable(" not in action or "in.unusableGear" not in action:
+        raise AssertionError("the AH seller action must list unusable greens/blues")
 
 
 class TestAhMarketBuyWiring(unittest.TestCase):
@@ -90,6 +108,39 @@ class TestAhMarketBuyWiring(unittest.TestCase):
     def test_auction_action_skips_own_listings(self):
         action = read("ai/playerbot/strategy/actions/AhAction.cpp")
         self.assertIn("if (l.isOwn || l.unitPrice == 0)", action)
+
+    def test_market_trip_wiring(self):
+        maintenance = read("ai/playerbot/strategy/values/MaintenanceValues.cpp")
+        travel = read("forever/src/host/TbTravelHelpers.cpp")
+        chooser = read("ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp")
+        core = read("forever/src/host/travel/TbTravelCore.cpp")
+        self.assertIn("AhMarketTripNeeded(facts)", maintenance)
+        self.assertIn("CountWeakGearSlots(bot)", maintenance)
+        self.assertIn("ScanMarketSellables(bot)", maintenance)
+        self.assertIn("AhMarketTripCooldownActive(", chooser)
+        self.assertIn("AhBuyerTripNeeded(ai)", travel)
+        self.assertIn("house && houseId != 7", core)
+        self.assertIn("in.unusableGear", read("ai/playerbot/policy/ah/AhSellPolicy.h"))
+
+    def test_pure_policy_tests(self):
+        import pathlib
+        import shutil
+        import subprocess
+        import tempfile
+        if shutil.which("g++") is None:
+            self.skipTest("no g++")
+        build = pathlib.Path(tempfile.mkdtemp(prefix="tbf1289-"))
+        try:
+            for rel in ("forever/tools/test_ah_market_buy_policy.cpp", "tools/test_ah_buyer_policy.cpp",
+                        "tools/test_ah_sell_policy.cpp"):
+                exe = build / os.path.basename(rel).replace(".cpp", "")
+                built = subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I.", rel, "-o", str(exe)],
+                                       cwd=ROOT, capture_output=True, text=True, timeout=120)
+                self.assertEqual(0, built.returncode, built.stdout + built.stderr)
+                ran = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=120)
+                self.assertEqual(0, ran.returncode, ran.stdout + ran.stderr)
+        finally:
+            shutil.rmtree(build, ignore_errors=True)
 
 
 if __name__ == "__main__":
