@@ -14,8 +14,10 @@
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
 #include "ai/playerbot/policy/world/PoolPurgePolicy.h"
+#include "ai/playerbot/policy/world/PoolPurseFixPolicy.h"
 #include "host/pool/TbPoolScheduler.h"
 #include "host/pool/TbPoolScatter.h"
+#include "host/pool/TbPoolPurse.h"
 #include "host/pool/TbPoolSpawn.h"
 #include "host/cmd/TbCmdOrders.h"
 #include "host/cmd/TbPlace.h"
@@ -1149,6 +1151,7 @@ public:
             { "status", HandlePoolStatus, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "population", HandlePoolPopulation, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // F-population: the online target at runtime
             { "rhythm", HandlePoolRhythm, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // the day rhythm, with an hour pin for a live check
+            { "purse",  HandlePoolPurse,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // clamp existing pool bots' gold to the starting-purse curve
         };
         static ChatCommandTable tbTable =
         {
@@ -1569,6 +1572,31 @@ public:
         if (!result.ok)
             handler->SetSentErrorMessage(true);
         return result.ok;
+    }
+
+    // `.tb pool purse fix [dry]`: clamp existing pool bots' gold to the starting-purse curve's upper bound for their level.
+    // `fix dry` prints what would change; only `fix` writes. Claimed, hired, owned, bound and AH system characters are skipped.
+    static bool HandlePoolPurse(ChatHandler* handler, Tail args)
+    {
+        std::vector<std::string> const words = WordsOf(args);
+        TortoiseBots::world::PoolPurseCommand const command = TortoiseBots::world::ParsePoolPurseCommand(words);
+        if (command == TortoiseBots::world::PoolPurseCommand::Invalid)
+            return Fail(handler, "usage: `.tb pool purse fix [dry]`.");
+        bool const dryRun = command == TortoiseBots::world::PoolPurseCommand::FixDry;
+        TortoiseBots::pool::PurseFixReport const report = TortoiseBots::pool::FixPurses(dryRun);
+        if (!report.ok)
+        {
+            handler->PSendSysMessage("TortoiseBots: purse fix failed: %s.", report.message.c_str());
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        std::size_t const shown = report.lines.size() < 20 ? report.lines.size() : std::size_t(20);
+        for (std::size_t i = 0; i < shown; ++i)
+            handler->PSendSysMessage("TortoiseBots: %s", report.lines[i].c_str());
+        if (report.lines.size() > shown)
+            handler->PSendSysMessage("TortoiseBots: ... and %u more line(s).", uint32(report.lines.size() - shown));
+        handler->PSendSysMessage("TortoiseBots: %s.", report.summary.c_str());
+        return true;
     }
 
     // .tb free <bot> on|off: a logged-in bot without a master plays the world on its own (W1). Off puts it back to standing.

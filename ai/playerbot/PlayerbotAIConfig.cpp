@@ -1713,6 +1713,9 @@ bool PlayerbotAIConfig::Initialize()
     // AiPlayerbot.DungeonRunFightTetherYd (#1049): the fight tether of a bot-only dungeon run (FightTetherPolicy.h); 0 = off.
     dungeonRunFightTetherYd = std::min(200.0f, std::max(0.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunFightTetherYd", 30.0f)));
 
+    poolStartingPurseCurve = config.GetStringDefault("AiPlayerbot.PoolStartingPurseCurve", "1:0,10:2,20:8,30:25,40:60,50:120,60:220");
+    poolStartingPurseSpreadPercent = uint32(std::clamp(config.GetIntDefault("AiPlayerbot.PoolStartingPurseSpreadPercent", 50), 0, 100));
+
     sLog.outString("---------------------------------------");
     sLog.outString("        AI Playerbot initialized       ");
     sLog.outString("---------------------------------------");

@@ -35,6 +35,8 @@ Administrative auction house commands are documented in [Admin commands](../admi
 | [`AiPlayerbot.LowLevelVendorMaxDistance`](#aiplayerbotlowlevelvendormaxdistance) | `600` | Maximum yard radius below level 5 bots travel to a vendor. |
 | [`AiPlayerbot.MountBreakEvenFactor`](#aiplayerbotmountbreakevenfactor) | `1.5` | Safety factor on the distance before a bot mounts up. |
 | [`AiPlayerbot.PoolGearTopUpOnLevel`](#aiplayerbotpoolgeartopuponlevel) | `0` | Opt-in: fill a pool bot's empty or outdated gear slots when it levels up. |
+| [`AiPlayerbot.PoolStartingPurseCurve`](#aiplayerbotpoolstartingpursecurve) | `1:0,10:2,20:8,30:25,40:60,50:120,60:220` | Starting purse (gold) per level; points are interpolated. |
+| [`AiPlayerbot.PoolStartingPurseSpreadPercent`](#aiplayerbotpoolstartingpursespreadpercent) | `50` | Random spread around the curve's expected value, plus or minus this percent. |
 | [`AiPlayerbot.PoolMoneyTopUp`](#aiplayerbotpoolmoneytopup) | `0` | Opt-in: lift a broke pool bot to what its next class-trainer visit costs when it levels up. |
 | [`AiPlayerbot.BotLootRateUncommon` / `BotLootRateRare`](#aiplayerbotbotlootrateuncommon--botlootraterare) | `1.0` / `1.0` | Extra green and blue drop rolls on a masterless pool bot's own kills. |
 | [`AiPlayerbot.AhBot.Enabled`](#aiplayerbotahbotenabled) | `1` | The standalone offline auction-house seller stocks the houses on its own. |
@@ -211,6 +213,28 @@ A pool bot at level 5 or higher gets its empty slots, and grey or white items si
 
 </details>
 
+### `AiPlayerbot.PoolStartingPurseCurve`
+Sets the expected gold of a fresh pool bot's one-time starting purse for each level band.
+**Default:** `1:0,10:2,20:8,30:25,40:60,50:120,60:220` · **Values:** comma-separated `level:gold` points (levels 1-60, gold may carry up to four decimal places) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Points are in gold, linearly interpolated between the nearest two levels and clamped to the first and last points outside the listed levels. The default curve is 0 g at level 1, 2 g at 10, 8 g at 20, 25 g at 30, 60 g at 40, 120 g at 50 and 220 g at 60. A malformed or duplicate-level curve falls back to the default. The purse is seeded only while the bot's purse is empty, so a re-login, re-gear, repair or purchase never refills it; gold after the spawn is earned by play. `.tb pool purse fix [dry]` clamps existing pool bots to the upper bound of this curve for their level.
+
+</details>
+
+### `AiPlayerbot.PoolStartingPurseSpreadPercent`
+Rolls the starting purse anywhere from minus to plus this percentage of the curve's expected value.
+**Default:** `50` · **Values:** percent (`0`-`100`, clamped) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+With the default `50`, a level-10 bot whose curve value is 2 g starts with 1 g to 3 g. At `0` every bot gets the curve's expected value. The same spread sets the upper bound used by `.tb pool purse fix`.
+
+</details>
+
 ### `AiPlayerbot.PoolMoneyTopUp`
 Tops up a broke masterless pool bot on level-up so it can afford its next class-trainer visit.
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
@@ -218,7 +242,7 @@ Tops up a broke masterless pool bot on level-up so it can afford its next class-
 <details>
 <summary>How it works in detail</summary>
 
-The fresh-bot seed leaves a pool bot with 1 gold times a random 1–5 per level in its purse, and each class rank costs gold at a trainer. A bot that spends that seed early then stays broke and cannot buy its next rank. With this on, the level-up packet checks the bot once per level: the floor is what the next trainer visit needs with the trip gate's reserves kept aside first (repair, ammo, auction deposit, guild, then every trainable class rank), capped at **1 gold per bot level** (level 20 ⇒ at most 20 gold). The bot is given the difference up to that floor, never more, and nothing when its purse already covers it. A bot that skipped several trainer visits is lifted only to the per-level cap, not the whole backlog; a restart gives every bot one check at its current level.
+The fresh-bot seed leaves a pool bot with the level-based starting purse from `AiPlayerbot.PoolStartingPurseCurve`, and each class rank costs gold at a trainer. A bot that spends that seed early then stays broke and cannot buy its next rank. With this on, the level-up packet checks the bot once per level: the floor is what the next trainer visit needs with the trip gate's reserves kept aside first (repair, ammo, auction deposit, guild, then every trainable class rank), capped at **1 gold per bot level** (level 20 ⇒ at most 20 gold). The bot is given the difference up to that floor, never more, and nothing when its purse already covers it. A bot that skipped several trainer visits is lifted only to the per-level cap, not the whole backlog; a restart gives every bot one check at its current level.
 
 Only a masterless pool bot is touched. Hired companions, guild-claimed bots and any bot with a live player master keep the purse their player manages, and gold-cheat bots are skipped because they never run short. The last level handled is kept in memory, not in the database.
 
