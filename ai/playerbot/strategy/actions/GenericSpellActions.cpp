@@ -1660,9 +1660,8 @@ bool CurePartyMemberAction::isUseful()
         return true;
     // Another living healer on the map takes the cleanse.
     if (Group* const group = bot->GetGroup())
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        for (Player* const member : LiveGroupMembers(group))
         {
-            Player* const member = ref->GetSource();
             if (member && member != bot && member->IsAlive() && member->IsInWorld() && member->GetMapId() == bot->GetMapId() &&
                 PlayerbotAI::IsHeal(member, true))
                 return false;
