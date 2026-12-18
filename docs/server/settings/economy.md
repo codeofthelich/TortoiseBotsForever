@@ -21,13 +21,15 @@ Administrative auction house commands are documented in [Admin commands](../admi
 | Setting | Default | What it does |
 | :--- | :---: | :--- |
 | [`AiPlayerbot.AhMarketEnabled`](#aiplayerbotahmarketenabled) | `1` | Lets free bots post their surplus on the Auction House. |
-| [`AiPlayerbot.AhMarketInterval`](#aiplayerbotahmarketinterval) | `120` | Seconds between seller passes. |
-| [`AiPlayerbot.AhMarketBatchSize`](#aiplayerbotahmarketbatchsize) | `1` | Sellers visited per pass (1..5). |
+| [`AiPlayerbot.AhMarketInterval`](#aiplayerbotahmarketinterval) | `60` | Seconds between market passes. |
+| [`AiPlayerbot.AhMarketBatchSize`](#aiplayerbotahmarketbatchsize) | `5` | Sellers and buyers handled per pass (1..5). |
 | [`AiPlayerbot.AhMarketBuyer`](#aiplayerbotahmarketbuyer) | `1` | Free bots standing at an auctioneer buy upgrades with their own gold. |
-| [`AiPlayerbot.AhMarketChanceBuy`](#aiplayerbotahmarketchancebuy) | `10` | Percentage chance per pass that the buyer scan runs. |
+| [`AiPlayerbot.AhMarketChanceBuy`](#aiplayerbotahmarketchancebuy) | `100` | Percentage chance per selected buyer that the scan runs. |
 | [`AiPlayerbot.AhMarketBudgetUs`](#aiplayerbotahmarketbudgetus) | `2000` | Microsecond time budget for one buyer page scan. |
 | [`AiPlayerbot.AhMarketMaxOperations`](#aiplayerbotahmarketmaxoperations) | `32` | Maximum item probes in one buyer page scan. |
 | [`AiPlayerbot.AhMarketMaxSpendPerBot`](#aiplayerbotahmarketmaxspendperbot) | `0` | Maximum copper for one buyer purchase (0 = no cap). |
+| [`AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel`](#aiplayerbotahmarketbuymaxitemlevelabovelevel) | `5` | Highest item level the AH market buyer takes: bot level + this. |
+| [`AiPlayerbot.AhMarketMaxSpendPercent`](#aiplayerbotahmarketmaxspendpercent) | `25` | Maximum percentage of a bot's current gold for one purchase (1..100). |
 | [`AiPlayerbot.AuctionPriceRefreshInterval`](#aiplayerbotauctionpricerefreshinterval) | `60` | Read but unused by the Forever build (see below). |
 | [`AiPlayerbot.AhSellBlacklist`](#aiplayerbotahsellblacklist) | `18256` | Item ids bots never post to the Auction House. |
 | [`AiPlayerbot.VendorBatchMinCount` / `VendorBatchMinBagSpace`](#aiplayerbotvendorbatchmincount--vendorbatchminbagspace) | `8` / `60` | Vendor-trip thresholds for level 5+ bots. |
@@ -53,31 +55,31 @@ Lets free bots post their surplus on the Auction House.
 <details>
 <summary>How it works in detail</summary>
 
-Also needs [`TortoiseBots.World.Auction = 1`](../configuration.md#forevercore-module-keys-tortoisebotsconf) (the shipped default). When both are on, a free bot whose bags hold sellable stock posts at once if it already stands at an auctioneer. A bot already on an auction-house trip is lifted onto the auctioneer it is heading for, wherever that house stands on its map; a bot within 300 yards of a same-map faction auctioneer is lifted onto the nearest one. Either posts on a later pass under a trading lease. A bot farther out walks to a faction auctioneer within 500 yards in its own zone and posts on arrival. Listings go through the core's auction handlers, so deposits and throttles are the core's.
+Also needs [`TortoiseBots.World.Auction = 1`](../configuration.md#forevercore-module-keys-tortoisebotsconf) (the shipped default). When both are on, a free bot whose bags hold sellable stock posts at once if it already stands at an auctioneer. A bot already on an auction-house trip is lifted onto the auctioneer it is heading for, wherever that house stands on its map; a bot within 300 yards of a same-map faction auctioneer is lifted onto the nearest one. Either posts on a later pass under a trading lease. A bot farther out walks to a faction auctioneer within 500 yards in its own zone and posts on arrival. Unusable green and blue weapons and armour are listed too, not only items whose usage value already says "auction". A free bot with loot to post or empty/white gear slots and spare gold also travels to its faction city auction house through the normal travel errand (same rule as the buyer leg). Listings go through the core's auction handlers, so deposits and throttles are the core's.
 
 The bots must be online, which means the pool has characters and a target; see [Managing & Resetting the Bot Pool](../bot-pool.md) for `TortoiseBots.Pool.Enable` and `TortoiseBots.Pool.TargetOnline`. A failed attempt is retried no sooner than the next interval.
 
 </details>
 
 ### `AiPlayerbot.AhMarketInterval`
-Seconds between seller passes.
-**Default:** `120` · **Values:** seconds (5..3600) · **Restart:** needed
+Seconds between market passes.
+**Default:** `60` · **Values:** seconds (5..3600) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-The seller loop and the buyer roll run on this interval. A seller that is still walking keeps its own 45-second walk timeout. A lifted seller holds a trading lease for two intervals plus a minute, clamped between three and ten minutes, so it cannot be pulled off the house before the post.
+The seller loop and the buyer pass run on this interval. At the defaults a pass runs once a minute, handling up to five sellers and five buyers: at 500 online bots that is 300 seller visits and 300 buyer page scans an hour, while each buyer scan is capped at 2 ms (`AhMarketBudgetUs`), so the whole pass stays under about 10 ms a minute (0.017 % of one core). A seller that is still walking keeps its own 45-second walk timeout. A lifted seller holds a trading lease for two intervals plus a minute, clamped between three and ten minutes, so it cannot be pulled off the house before the post.
 
 </details>
 
 ### `AiPlayerbot.AhMarketBatchSize`
-Sellers visited per seller pass.
-**Default:** `1` · **Values:** integers (1..5) · **Restart:** needed
+Sellers and buyers handled per market pass.
+**Default:** `5` · **Values:** integers (1..5) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-Caps how many eligible bots one pass considers. The rotation starts past the block it just handled, so the same bot is not always picked first. A visited bot posts every item its own sell rules accept.
+Caps how many eligible sellers and how many eligible buyers one pass considers. The rotation starts past the block it just handled, so the same bot is not always picked first. A visited seller posts every item its own sell rules accept; a visited buyer scans one page of the house.
 
 </details>
 
@@ -88,18 +90,18 @@ Free bots standing at a faction auctioneer buy upgrades there with their own gol
 <details>
 <summary>How it works in detail</summary>
 
-The buyer never walks or teleports: only a free, idle, ungrouped bot already within interact range of a faction auctioneer is considered. It pages the house, keeps uncommon-or-better weapons and armour it can use, skips its own and its account's listings, and buys only what its own item-usage value calls an upgrade. The price ceiling is three times the item's unit value (or four times the vendor buy price, ten times the sell price, when no unit value is known), and the bot's purse bounds it. Purchases go through the native buyout.
+The buyer itself never walks or teleports: only a free, idle, ungrouped bot already within interact range of a faction auctioneer is considered. (The bot walks there through the ordinary auction-house travel errand when it has empty/white slots and spare gold, or loot to post.) It pages the house, examines every item of the page cheaply, and probes up to eight affordable uncommon-or-better weapons and armour pieces that fit the bot: usable now (effective required level and proficiency), item level no higher than the bot's level plus `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel` (default 5: a green usually sits about five item levels above its required level), not PvP or raid gear, and an upgrade for its class/role and slot (an empty slot, or clearly better than the worn piece). It skips its own and its account's listings. The price ceiling is the highest of three times the item's unit value, four times the vendor buy price and ten times the vendor sell price; the bot's purse, `AiPlayerbot.AhMarketMaxSpendPercent` of its current gold and `AiPlayerbot.AhMarketMaxSpendPerBot` bound it. Purchases go through the native buyout, are equipped at once, and log `[W8] ah-market-buy bot=... item=... price=... slot=... old_ilvl=...->...`.
 
 </details>
 
 ### `AiPlayerbot.AhMarketChanceBuy`
-Percentage chance per market pass that the buyer scan runs.
-**Default:** `10` · **Values:** percentage (0..100; values above 100 are treated as 100) · **Restart:** needed
+Percentage chance per selected buyer that its scan runs.
+**Default:** `100` · **Values:** percentage (0..100; values above 100 are treated as 100) · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-One roll per pass when `AiPlayerbot.AhMarketBuyer` is on. `100` scans on every pass; `0` never buys.
+One roll per buyer considered in a pass when `AiPlayerbot.AhMarketBuyer` is on. `100` scans every selected buyer; `0` never buys. With the default interval and batch this is at most five page scans a minute.
 
 </details>
 
@@ -121,7 +123,7 @@ Maximum item probes in one buyer page scan.
 <details>
 <summary>How it works in detail</summary>
 
-A hard ceiling even when time remains within `AhMarketBudgetUs`. The scan also never probes more than eight items per page.
+A hard ceiling even when time remains within `AhMarketBudgetUs`. The expensive item-usage probe also never runs on more than eight candidates per page; every item id on the page is still examined against the cheap filters.
 
 </details>
 
@@ -133,6 +135,21 @@ Maximum copper amount for one buyer purchase.
 <summary>How it works in detail</summary>
 
 A candidate whose cheapest listing is above this price is skipped. It does not track cumulative spend.
+
+</details>
+
+### `AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel`
+
+Default `5`. The highest item level the AH market buyer takes is the bot's level plus this value. It is separate from `AiPlayerbot.RandomGearMaxItemLevelAboveLevel` (the spawn gear's cap, `1`), because a green usually sits about five item levels above its required level: with `1` a bot would find almost nothing usable on the market.
+
+### `AiPlayerbot.AhMarketMaxSpendPercent`
+Maximum percentage of a bot's current gold one buyer purchase may cost.
+**Default:** `25` · **Values:** percentage (1..100) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The buyer computes `current gold × percent / 100` when it evaluates an offer and skips any listing above it; the gold is read at purchase time. Together with the three-times-unit-value price ceiling and `AiPlayerbot.AhMarketMaxSpendPerBot`, it keeps a bot from spending its whole purse on one piece.
 
 </details>
 

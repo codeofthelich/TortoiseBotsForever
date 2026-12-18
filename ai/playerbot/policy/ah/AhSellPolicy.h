@@ -84,6 +84,7 @@ struct AhSellInput
     bool explicitItem = false;
     bool isUsageAh = false;
     bool isProfessionTool = false;
+    bool unusableGear = false; // non-soulbound green/blue weapon or armour the bot cannot use or wear as an upgrade
     bool worldAuctionEnabled = true;
 };
 
@@ -116,7 +117,7 @@ inline AhSellDecision DecideAhSell(AhSellInput const& in)
         out.reason = "profession-tool";
         return out;
     }
-    if (!in.explicitItem && !in.isUsageAh)
+    if (!in.explicitItem && !in.isUsageAh && !in.unusableGear)
     {
         out.reason = "not-ah-usage";
         return out;

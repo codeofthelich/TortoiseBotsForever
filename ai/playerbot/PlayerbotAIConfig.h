@@ -198,13 +198,13 @@ public:
     uint32 auctionPriceRefreshInterval = 60; // seconds between price mirror refreshes
     // Default-on bounded AH market population (module-only, native transaction path).
     bool ahMarketEnabled = false;
-    uint32 ahMarketInterval = 120; // seconds between market ticks
-    uint32 ahMarketBatchSize = 1;  // max auctions posted per tick
+    uint32 ahMarketInterval = 60; // seconds between market ticks
+    uint32 ahMarketBatchSize = 5;  // max sellers and buyers handled per tick
     // Organic AH buyer (bots standing at an auctioneer bid with their own gold)
     bool ahMarketBuyer = false;
     uint32 ahMarketBudgetUs = 2000;         // Max execution microseconds per world tick (budget cap)
     uint32 ahMarketMaxOperations = 32;      // Max work operations per world tick (op-count cap)
-    uint32 ahMarketChanceBuy = 10;          // Chance % per cycle to enter Buy
+    uint32 ahMarketChanceBuy = 100;         // Chance % per selected buyer to enter Buy
     // Observability telemetry UDP emitter (module-only). Zero/empty means
     // "not set here"; the emitter then falls back to the module config.
     bool observability = false;
@@ -220,6 +220,8 @@ public:
     bool observabilityRaidsDetail = false;
     uint32 ahMarketBuyValue = 80;           // Buyer evaluation willingness % (relative to fair value)
     uint32 ahMarketMaxSpendPerBot = 0;      // Max spend per bot (0 = unlimited up to AH budget)
+    uint32 ahMarketBuyMaxItemLevelAboveLevel = 5; // AH market buyer: highest item level = bot level + this (greens sit ~5 above their required level)
+    uint32 ahMarketMaxSpendPercent = 25;    // Max single offer as a % of the bot's current gold
     uint32 ahMarketVariance = 10;           // Random price variance (+/- %)
     // AhBot price
     static constexpr size_t kAhBotMaxItemClass = 16;
