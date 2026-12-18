@@ -55,6 +55,8 @@ char const* ClassName(uint8 classId)
 
 char const* RaceName(uint8 race)
 {
+    if (race == TortoiseBots::world::RaceSkyborneAlliance || race == TortoiseBots::world::RaceSkyborneHorde)
+        return "Skyborne";
     char const* name = DB2Manager::GetChrRaceName(race);
     return name ? name : "Unknown";
 }
