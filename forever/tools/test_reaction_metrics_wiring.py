@@ -43,7 +43,7 @@ class ReactionMetricsWiringTest(unittest.TestCase):
             idx = spells.index(anchor)
             if anchor == "SpellCastResult spellSuccess = spell->prepare(targets);":
                 # Check both the unit and GO overloads.
-                first_refused = spells.index(check, idx)
+                first_refused = spells.index("if (spellSuccess != SPELL_CAST_OK && !wandShootQueued)", idx)
                 first_note = spells.index("NoteReactionMetricCast(pSpellInfo,", idx)
                 self.assertGreater(first_note, first_refused)
                 second_idx = spells.index(anchor, idx + 1)
