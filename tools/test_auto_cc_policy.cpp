@@ -246,6 +246,32 @@ int main()
         CHECK(!IsAutoCcTarget(f));            // healer leaves it to a non-healer
     }
 
+    // A CC spell is usable only on the creature types it can land on, and only
+    // when its combat/ownership rules allow it. A mark picked for a spell that
+    // rejects the creature must never reserve the mob away from DPS.
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Hibernate, CreatureBeast, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Hibernate, CreatureDragonkin, true));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Hibernate, CreatureHumanoid, true));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Hibernate, CreatureUndead, false));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Polymorph, CreatureHumanoid, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Polymorph, CreatureBeast, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Polymorph, CreatureCritter, true));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Polymorph, CreatureUndead, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::ShackleUndead, CreatureUndead, true));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::ShackleUndead, CreatureHumanoid, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Banish, CreatureDemon, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Banish, CreatureElemental, true));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Banish, CreatureBeast, true));
+    CHECK(SpellUsableForAutoCcOnCreature(Spell::Sap, CreatureHumanoid, false));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Sap, CreatureHumanoid, true));   // Sap is out of combat only
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Sap, CreatureBeast, false));
+    CHECK(SpellFitsCreature(Spell::Fear, CreatureUndead) == false);
+    CHECK(SpellFitsCreature(Spell::Fear, CreatureMechanical) == false);
+    CHECK(SpellFitsCreature(Spell::Fear, CreatureHumanoid));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Fear, CreatureHumanoid, true)); // fear stays mark-only
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::None, CreatureBeast, true));
+    CHECK(!SpellUsableForAutoCcOnCreature(Spell::Hibernate, CreatureBeast, true, SpellPermissionKind(Spell::Hibernate)));
+
     std::cout << "RESULT: PASS\n";
     return 0;
 }

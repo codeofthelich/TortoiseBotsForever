@@ -57,7 +57,7 @@ A pool bot you invite into your guild becomes a **guild bot**: you and your guil
 
 ## Ordering bots in the field
 
-The addon's `action` command sends the same party orders a GameMaster can send with `.tb order`. These intents work on ForeverCore:
+The addon's `action` command sends the same party orders `.tb order` gives (players may use `.tb order` for their own party or bots they master/command; GameMaster-only `.tb` words answer a clear line). These intents work on ForeverCore:
 
 | What you want | Intent | What the bot does |
 | :--- | :--- | :--- |

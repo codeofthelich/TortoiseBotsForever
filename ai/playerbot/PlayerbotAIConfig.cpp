@@ -949,10 +949,11 @@ bool PlayerbotAIConfig::Initialize()
     if (auctionPriceRefreshInterval > 3600) auctionPriceRefreshInterval = 3600;
     // Bounded AH market population (real-inventory bot seller + organic buyer).
     ahMarketEnabled = config.GetBoolDefault("AiPlayerbot.AhMarketEnabled", true);
-    ahMarketInterval = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketInterval", 120);
+    ahMarketInterval = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketInterval", 60);
     if (ahMarketInterval < 5) ahMarketInterval = 5;
     if (ahMarketInterval > 3600) ahMarketInterval = 3600;
-    ahMarketBatchSize = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketBatchSize", 1);
+    ahMarketBatchSize = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketBatchSize", 5);
+    if (ahMarketBatchSize < 1) ahMarketBatchSize = 1;
     if (ahMarketBatchSize > 5) ahMarketBatchSize = 5;
     // Organic AH buyer scan and work budgets (bots at auctioneers using own gold)
     ahMarketBuyer = config.GetBoolDefault("AiPlayerbot.AhMarketBuyer", true);
@@ -962,11 +963,15 @@ bool PlayerbotAIConfig::Initialize()
     ahMarketMaxOperations = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketMaxOperations", 32);
     if (ahMarketMaxOperations < 1) ahMarketMaxOperations = 1;
     if (ahMarketMaxOperations > 256) ahMarketMaxOperations = 256;
-    ahMarketChanceBuy = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketChanceBuy", 10);
+    ahMarketChanceBuy = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketChanceBuy", 100);
     if (ahMarketChanceBuy > 100) ahMarketChanceBuy = 100;
     ahMarketBuyValue = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketBuyValue", 80);
     if (ahMarketBuyValue > 200) ahMarketBuyValue = 200;
     ahMarketMaxSpendPerBot = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketMaxSpendPerBot", 0);
+    ahMarketBuyMaxItemLevelAboveLevel = (uint32)std::max(0, config.GetIntDefault("AiPlayerbot.AhMarketBuyMaxItemLevelAboveLevel", 5));
+    ahMarketMaxSpendPercent = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketMaxSpendPercent", 25);
+    if (ahMarketMaxSpendPercent < 1) ahMarketMaxSpendPercent = 1;
+    if (ahMarketMaxSpendPercent > 100) ahMarketMaxSpendPercent = 100;
     ahMarketVariance = (uint32)config.GetIntDefault("AiPlayerbot.AhMarketVariance", 10);
     if (ahMarketVariance > 100) ahMarketVariance = 100;
     // AhBot price
@@ -1713,6 +1718,9 @@ bool PlayerbotAIConfig::Initialize()
 
     // AiPlayerbot.DungeonRunFightTetherYd (#1049): the fight tether of a bot-only dungeon run (FightTetherPolicy.h); 0 = off.
     dungeonRunFightTetherYd = std::min(200.0f, std::max(0.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunFightTetherYd", 30.0f)));
+
+    poolStartingPurseCurve = config.GetStringDefault("AiPlayerbot.PoolStartingPurseCurve", "1:0,10:2,20:8,30:25,40:60,50:120,60:220");
+    poolStartingPurseSpreadPercent = uint32(std::clamp(config.GetIntDefault("AiPlayerbot.PoolStartingPurseSpreadPercent", 50), 0, 100));
 
     sLog.outString("---------------------------------------");
     sLog.outString("        AI Playerbot initialized       ");

@@ -52,6 +52,7 @@ struct GearSourceIndex
 {
     bool initialized = false;
     std::unordered_map<uint32, GearSourceRecord> items;
+    std::unordered_set<uint32> pvpSets;
 };
 
 GearSourceIndex& Index()
@@ -553,6 +554,7 @@ void BuildIndex()
         index.items.emplace(itemId, record);
     }
 
+    index.pvpSets = std::move(state.pvpSets);
     index.initialized = true;
     auto const elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started).count();
@@ -600,6 +602,32 @@ bool SourceGateAllows(uint32 itemId)
     // no flags (there is nothing to classify).
     return GearSourceGateAllows(facts, int32(config.randomGearMaxSourceTier),
         config.randomGearAllowReputation, config.randomGearAllowPvP);
+}
+
+bool GearItemIsPvp(uint32 itemId)
+{
+    if (!itemId)
+        return false;
+    if (!Index().initialized)
+        BuildIndex();
+    auto const found = Index().items.find(itemId);
+    if (found != Index().items.end())
+        return found->second.pvp;
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+    if (!proto)
+        return false;
+    return proto->HasFlag(ITEM_FLAG_NO_DISENCHANT) ||
+        (proto->GetItemSet() != 0 && Index().pvpSets.contains(proto->GetItemSet()));
+}
+
+bool GearItemIsRaid(uint32 itemId)
+{
+    if (!itemId)
+        return false;
+    if (!Index().initialized)
+        BuildIndex();
+    auto const found = Index().items.find(itemId);
+    return found != Index().items.end() && found->second.tier == GEAR_SOURCE_TIER_RAID;
 }
 
 bool SourceGateAllowsAtLevel(uint32 itemId, uint32 botLevel)
