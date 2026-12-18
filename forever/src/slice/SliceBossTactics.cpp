@@ -22,6 +22,7 @@
 #include "playerbot/strategy/triggers/RaidStrategyTriggers.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/values/PartyMemberToHeal.h"
+#include "playerbot/strategy/values/HealerCoverage.h"
 #include "playerbot/strategy/values/ThreatValues.h"
 #include "playerbot/policy/raid/UseObjectPolicy.h"
 #include "playerbot/policy/raid/RangedOnlyPolicy.h"
@@ -192,6 +193,7 @@ struct StandReaderState
     std::mutex lock;
     std::unordered_map<std::uint64_t,StandHold> holds;
     std::unordered_map<std::uint64_t,StandFailure> failures;
+    std::unordered_map<std::uint64_t,StandSkipLog> skips;
 };
 StandReaderState& StandReader()
 {
@@ -203,6 +205,7 @@ struct StandMemory
 {
     StandHold hold;
     StandFailure failure;
+    StandSkipLog skip;
 };
 bool ReadStandMemory(std::uint64_t key,StandMemory& out)
 {
@@ -210,17 +213,20 @@ bool ReadStandMemory(std::uint64_t key,StandMemory& out)
     std::lock_guard<std::mutex> lock(StandReader().lock);
     auto hold=StandReader().holds.find(key);
     auto failure=StandReader().failures.find(key);
-    if (hold==StandReader().holds.end() && failure==StandReader().failures.end()) return false;
+    auto skip=StandReader().skips.find(key);
+    if (hold==StandReader().holds.end() && failure==StandReader().failures.end() && skip==StandReader().skips.end()) return false;
     if (hold!=StandReader().holds.end()) out.hold=hold->second;
     if (failure!=StandReader().failures.end()) out.failure=failure->second;
+    if (skip!=StandReader().skips.end()) out.skip=skip->second;
     return true;
 }
-void WriteStandMemory(std::uint64_t key,StandHold const* hold,StandFailure const* failure)
+void WriteStandMemory(std::uint64_t key,StandHold const* hold,StandFailure const* failure,StandSkipLog const* skip=nullptr)
 {
     std::lock_guard<std::mutex> lock(StandReader().lock);
     if (hold) StandReader().holds[key]=*hold; else StandReader().holds.erase(key);
     if (failure) StandReader().failures[key]=*failure; else StandReader().failures.erase(key);
-    standReaderSize.store(static_cast<std::uint32_t>(StandReader().holds.size()+StandReader().failures.size()),
+    if (skip) StandReader().skips[key]=*skip; else StandReader().skips.erase(key);
+    standReaderSize.store(static_cast<std::uint32_t>(StandReader().holds.size()+StandReader().failures.size()+StandReader().skips.size()),
         std::memory_order_relaxed);
 }
 void ForgetStandMemory(std::uint64_t key)
@@ -229,7 +235,8 @@ void ForgetStandMemory(std::uint64_t key)
     std::lock_guard<std::mutex> lock(StandReader().lock);
     StandReader().holds.erase(key);
     StandReader().failures.erase(key);
-    standReaderSize.store(static_cast<std::uint32_t>(StandReader().holds.size()+StandReader().failures.size()),
+    StandReader().skips.erase(key);
+    standReaderSize.store(static_cast<std::uint32_t>(StandReader().holds.size()+StandReader().failures.size()+StandReader().skips.size()),
         std::memory_order_relaxed);
 }
 StandRole StandRoleFor(PlayerbotAI* ai,Player* bot)
@@ -450,6 +457,18 @@ bool MoverYields(PlayerbotAI* ai,Player* bot,BossMover self)
     return BossMoverYields(BossMovementOwnerOf(ai,bot),self);
 }
 
+bool StandBossEntryAliveNearby(Player* bot,std::uint32_t entry)
+{
+    if (!bot || !entry) return false;
+    std::list<Creature*> found;
+    Trinity::AllCreaturesOfEntryInRange check(bot,entry,100.0f);
+    Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(bot,found,check);
+    Cell::VisitGridObjects(bot,searcher,100.0f);
+    for (Creature* creature:found)
+        if (creature && creature->IsAlive() && creature->GetMap()==bot->GetMap()) return true;
+    return false;
+}
+
 BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
 {
     if (!Ready(ai,bot)) { ForgetStandMemory(GuidKeyCompat(bot->GetGUID()));return {}; }
@@ -461,14 +480,26 @@ BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
     ReadStandMemory(self,memory);
 
     // One pass over the engaged units: the first boss whose stand set is open (or still held) is the one this read
-    // seats the bot for. While a hold is armed only its own boss is read, so another boss with rows cannot clear it.
+    // seats the bot for. While a hold is armed only its own boss is read, so another boss with rows cannot clear it;
+    // a hold whose boss has died or changed entry (Sneed's Shredder 642 -> Sneed 643) is dropped first.
+    BossTacticsFight const fight=ScanBossTactics(ai,bot);
+    bool heldBossInFight=false;
+    if (memory.hold.armed)
+        for (Unit* unit:fight.units)
+            if (unit && unit->IsAlive() && unit->GetEntry()==memory.hold.bossEntry) { heldBossInFight=true;break; }
+    bool const heldBossAlive=heldBossInFight || (memory.hold.armed && StandBossEntryAliveNearby(bot,memory.hold.bossEntry));
+    if (StandHoldBossGone(memory.hold,heldBossInFight,heldBossAlive))
+    {
+        memory.hold=StandHold();
+        WriteStandMemory(self,&memory.hold,&memory.failure,&memory.skip);
+    }
     bool sawBoss=false;
     Unit* boss=nullptr;
     std::vector<BossStandRow> const* rows=nullptr;
     std::uint32_t casting=0;
     bool stoppedNoTarget=false;
     std::vector<const BossStandRow*> points;
-    for (Unit* unit:ScanBossTactics(ai,bot).units)
+    for (Unit* unit:fight.units)
     {
         if (!unit) continue;
         // A tank row only seats the tank that already holds the boss at melee range (the RFC row's rule).
@@ -526,9 +557,30 @@ BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
     // A seat the mover refused three times in a row is given up on (the reach and the dodge take over) until the
     // window re-seats the bot.
     if (seat.valid && StandSeatGivenUp(memory.failure,seat.x,seat.y)) seat.valid=false;
-    // A melee seat out of the boss's melee range is no seat (the reach and the stand would trade the bot forever).
-    if (seat.valid && !StandSeatHolds(role,bot->IsWithinMeleeRangeAt(Position(seat.x,seat.y,seat.z),boss))) seat.valid=false;
-    if (memory.hold.armed || memory.failure.count) WriteStandMemory(self,&memory.hold,&memory.failure);
+    // A seat is used only while it fits the fight as it is now (#1288): the boss's current position, range, line of
+    // sight, and for a healer its tank's heal range; otherwise the bot fights from where it stands.
+    if (seat.valid)
+    {
+        bool const los=IsInLineOfSightCompat(bot->GetMap(),seat.x,seat.y,seat.z+bot->GetCollisionHeight()*0.5f,
+            boss->GetPositionX(),boss->GetPositionY(),boss->GetPositionZ()+boss->GetCollisionHeight()*0.5f);
+        Player* tank=role==StandRole::Healer?GetRaidTankRoles(ai).MainTank():nullptr;
+        bool const hasTank=tank && tank!=bot && tank->IsAlive() && tank->GetMapId()==mapId;
+        bool const inMelee=role==StandRole::Melee && bot->IsWithinMeleeRangeAt(Position(seat.x,seat.y,seat.z),boss);
+        StandSeatSkip const skip=ValidateStandSeat(role,seat.x,seat.y,seat.z,
+            boss->GetPositionX(),boss->GetPositionY(),boss->GetPositionZ(),los,hasTank,
+            hasTank?tank->GetPositionX():0.0f,hasTank?tank->GetPositionY():0.0f,hasTank?tank->GetPositionZ():0.0f,
+            HealReachLimit(ai),inMelee);
+        if (skip!=StandSeatSkip::None)
+        {
+            seat.valid=false;
+            if (StandSkipNote(memory.skip,seat.x,seat.y,skip))
+                sLog.outString("FiveMan tactic bot=%s map=%u rule=stand-skip reason=%s seat=%.1f:%.1f",
+                    bot->GetName().c_str(),mapId,StandSeatSkipName(skip),seat.x,seat.y);
+        }
+        else StandSkipNote(memory.skip,seat.x,seat.y,StandSeatSkip::None);
+    }
+    if (memory.hold.armed || memory.failure.count || memory.skip.reason!=StandSeatSkip::None)
+        WriteStandMemory(self,&memory.hold,&memory.failure,&memory.skip);
     else ForgetStandMemory(self);
     if (!seat.valid) return {};
     return {true,false,seat.x,seat.y,seat.z};
@@ -1483,7 +1535,7 @@ bool BossTacticsStandAction::Execute(Event&)
 {
     if (MoverYields(ai,bot,BossMover::Stand)) return false;
     auto seat=FindBossStand(ai,bot);
-    if (!seat.valid || bot->GetExactDist(seat.x,seat.y,seat.z)<1.5f) return false;
+    if (!seat.valid || StandArrived(bot->GetPositionX(),bot->GetPositionY(),seat.x,seat.y)) return false;
     Unit* boss=nullptr;
     if (PlayerbotAI::IsTank(bot))
     {
@@ -2795,7 +2847,7 @@ bool BossTacticsStandTrigger::IsActive()
 {
     if (MoverYields(ai,bot,BossMover::Stand)) return false;
     auto seat=FindBossStand(ai,bot);
-    return seat.valid && bot->GetExactDist(seat.x,seat.y,seat.z)>=1.5f && bot->movespline->Finalized();
+    return seat.valid && !StandArrived(bot->GetPositionX(),bot->GetPositionY(),seat.x,seat.y) && bot->movespline->Finalized();
 }
 float BossTacticsFreezeMultiplier::GetValue(Action* action)
 {
@@ -2977,6 +3029,12 @@ void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
     // strategy, so whichever engine is ticking surfaces a bot whose breath runs low; it owns the movement while it does.
     triggers.push_back(new TriggerNode("breath low",
         NextAction::array(0, new NextAction("surface for breath", ACTION_EMERGENCY + 5), nullptr)));
+    triggers.push_back(new TriggerNode("charmed ally shoot",
+        NextAction::array(0, new NextAction("shoot", ACTION_NORMAL + 5), nullptr)));
+    triggers.push_back(new TriggerNode("charmed ally auto shot",
+        NextAction::array(0, new NextAction("auto shot", ACTION_NORMAL + 5), nullptr)));
+    triggers.push_back(new TriggerNode("charmed ally melee",
+        NextAction::array(0, new NextAction("melee", ACTION_NORMAL + 5), nullptr)));
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));
     // A bot summoned straight into a raid goes to combat without a non-combat tick, so the map switch lives here too.
     triggers.push_back(new TriggerNode("enter raid dungeon",NextAction::array(0,new NextAction("enable raid dungeon strategy",100),nullptr)));
@@ -2986,7 +3044,10 @@ void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     InitCombatTriggers(triggers);
     triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
 }
-void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>& multipliers)
+{
+    multipliers.push_back(new CharmedAllyHoldMultiplier(ai));
+}
 
 bool BreathWatchTrigger::IsActive()
 {

@@ -3,7 +3,6 @@
 #include "Unit.h"
 #include "PriestActions.h"
 #include "playerbot/strategy/values/HealerCoverage.h"
-#include "playerbot/WandPolicy.h"
 
 using namespace ai;
 
@@ -31,10 +30,6 @@ bool ai::PriestShadowformHealGateOpen(PlayerbotAI* ai, std::string const& spell,
         bot->HasAuraType(SPELL_AURA_MOD_SILENCE))
         blocked = true;
     if (ai->SpellGlobalCooldownRemainingMs() > 0)
-        blocked = true;
-    Spell* autoRepeat = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
-    if (autoRepeat && autoRepeat->m_spellInfo && autoRepeat->m_spellInfo->GetCategory() == WAND_SHOOT_CATEGORY &&
-        bot->getAttackTimer(RANGED_ATTACK) > 0)
         blocked = true;
 
     return ShadowformHealGateOpen(true, probe, blocked);

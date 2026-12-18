@@ -231,7 +231,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('\\"behaviour\\":', dashboard)
         start = dashboard.index("void SendServerInfo()")
         self.assertLess(start, dashboard.index('\\"behaviour\\":'))
-        self.assertIn("constexpr int ProtocolVersion = 12;", dashboard)
+        # 13 since the 3D view port (961addfcc, #1193); the behaviour block itself did not move it.
+        self.assertIn("constexpr int ProtocolVersion = 13;", dashboard)
         self.assertIn("TortoiseBots.Dashboard.Behaviour", read(CONF))
         self.assertIn("TortoiseBots.Dashboard.Behaviour", read(DOCS))
         # Every event hook is engine-only: the option-OFF build must keep the store off, or it would draw a zero
@@ -467,7 +468,7 @@ static void NoteCheatMeal(bool counted, ItemKind kind) {{
 }}
 namespace BotCheatMask {{ enum {{ item = 1 }}; }}
 enum UnitState {{ UNIT_STATE_CHASE = 1, UNIT_STATE_FOLLOW = 2 }};
-enum UnitStandStateType {{ UNIT_STAND_STATE_SIT = 1 }};
+enum UnitStandStateType {{ UNIT_STAND_STATE_STAND = 0, UNIT_STAND_STATE_SIT = 1 }};
 enum MotionType {{ FOLLOW_MOTION_TYPE = 1 }};
 enum Difficulty {{ DIFFICULTY_NONE = 0 }};
 struct SpellInfo {{ uint32_t Id = 0; }};
@@ -509,7 +510,9 @@ struct FakeAI {{
     void StopMoving() {{}}
     void InterruptSpell(bool, char const*) {{}}
     void Unmount() {{}}
+    void NoteMealSleep(uint32_t) {{}}
 }};
+using uint32 = uint32_t;
 static bool g_shouldEat = true;
 static bool g_shouldDrink = true;
 static float SitFor() {{ return 30000.0f; }}

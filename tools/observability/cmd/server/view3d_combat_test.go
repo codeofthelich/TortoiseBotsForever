@@ -167,6 +167,18 @@ func TestApplyView3DCommanderDataRun(t *testing.T) {
 	}
 }
 
+func TestView3DRunStepHeights(t *testing.T) {
+	const steps = `[{"i":1,"k":"move","x":1,"y":2,"z":-12.5},{"i":2,"k":"move","x":3,"y":4,"z":0},{"i":3,"k":"move","x":5,"y":6}]`
+	var run model.CommanderRun
+	if err := json.Unmarshal([]byte(`{"plan_steps":`+steps+`}`), &run); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(view3DRun(&run, "Lead").PlanSteps)
+	if err != nil || string(got) != steps {
+		t.Fatalf("expected negative, zero and absent heights, got %s (%v)", got, err)
+	}
+}
+
 // Between two combat windows (COMMANDERS carries none) the live fight of the combat store still reaches the frame.
 func TestApplyView3DCombatWithoutWindow(t *testing.T) {
 	frame := model.View3DFrame{State: "live", Units: []model.View3DUnit{{ID: "11", Name: "Rogue"}}}

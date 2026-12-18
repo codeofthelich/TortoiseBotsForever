@@ -1346,6 +1346,13 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order")
         CountGuildOrderAuctionArrival(ai, bot);
 
+    // Queue the arrived gather node at once so the loot chain (6.0-8.0) owns
+    // the next tick before RPG or AttackAnything (5.0) walks the bot away.
+    if (statusBeforeCheck == TravelStatus::TRAVEL_STATUS_TRAVEL &&
+        target->GetStatus() == TravelStatus::TRAVEL_STATUS_WORK &&
+        GatherTravelDestination::AsNode(target->GetDestination()))
+        ai->DoSpecificAction("add gathering loot", Event("travel"), true);
+
     if (target->GetStatus() != TravelStatus::TRAVEL_STATUS_TRAVEL)
         return true;
 

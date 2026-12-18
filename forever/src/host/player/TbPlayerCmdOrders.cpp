@@ -178,6 +178,7 @@ void RunOrder(Player* player, Caller const& caller, OwnerScope const& scope, std
                 member.name = bot->GetName();
                 member.verdict = Decide(caller, FactsOf(player, bot, scope), Tier::Owner);
                 member.hireOfCaller = HiredByCaller(player, bot);
+                member.fillOfCaller = FilledByCaller(player, bot);
                 facts.members.push_back(std::move(member));
             }
         }

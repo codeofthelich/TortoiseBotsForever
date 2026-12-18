@@ -173,8 +173,8 @@ PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
         }
     }
 
-    // Shoot deadzone: inside the 8-yard minimum range (or with no spell range
-    // data) a shoot cast cannot land, so melee/body-pull instead.
+    // Shoot deadzone: inside the shoot spell's own minimum range (8 yd when it has none, or when there is no
+    // range data) a shoot cast cannot land, so melee/body-pull instead.
     if (distance >= 0.0f)
     {
         float maxRange = 0.0f;
@@ -469,7 +469,7 @@ bool PullStrategy::CanDoPullAction(Unit* target)
         return false;
 
     // GetPullActionName() already falls back to "reach pull" when shoot is
-    // blocked (no weapon, no ammo, untrained skill, or 8-yard deadzone), so a
+    // blocked (no weapon, no ammo, untrained skill, or the shot's dead zone), so a
     // melee/body pull is always available. Never return false here: the
     // command would abort with "Can't perform pull action 'shoot'".
     return true;

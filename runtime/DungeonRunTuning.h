@@ -100,6 +100,7 @@ struct RunTuning
     std::uint32_t walkMovingCapMs = 120000;              // TortoiseBots.Run.WalkMovingCapSec
     float deepUnitYd = 5.0f;                             // TortoiseBots.Run.DeepUnitYd
     float wadeDepthYd = 2.03128f;                        // TortoiseBots.Run.WadeDepthYd
+    std::uint32_t standHoldRecallMs = 0;                 // TortoiseBots.Run.StandHoldRecallSec (0: off)
 };
 
 constexpr bool operator==(RunTuning const& a, RunTuning const& b)
@@ -109,7 +110,8 @@ constexpr bool operator==(RunTuning const& a, RunTuning const& b)
         a.patrolWaitMs == b.patrolWaitMs && a.patrolPullCycleMs == b.patrolPullCycleMs &&
         a.patrolLapMaxWaitMs == b.patrolLapMaxWaitMs && a.pullStallMs == b.pullStallMs &&
         a.idleStallMs == b.idleStallMs && a.walkMovingCapMs == b.walkMovingCapMs &&
-        a.deepUnitYd == b.deepUnitYd && a.wadeDepthYd == b.wadeDepthYd;
+        a.deepUnitYd == b.deepUnitYd && a.wadeDepthYd == b.wadeDepthYd &&
+        a.standHoldRecallMs == b.standHoldRecallMs;
 }
 
 constexpr bool operator!=(RunTuning const& a, RunTuning const& b)

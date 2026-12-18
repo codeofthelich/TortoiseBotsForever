@@ -140,6 +140,10 @@ nodes:
     path: play/dungeons/uldaman.md
     category: play
     summary: The proven Uldaman route for the run leader, with its fourteen legs, 63 pulls and the bosses' tactic rows, the level-44 full-run proof, its keys and its limits.
+  - id: play-dungeons-sunken-temple
+    path: play/dungeons/sunken-temple.md
+    category: play
+    summary: The cleared Sunken Temple route for the run leader, with its eight legs, 101 pull groups, six boss steps, the Jammal'an room and Hakkar patroller holds, the Eranikus sweep, the level-54 full-run proof, its keys, its known spots and its limits.
   - id: play-dungeons-razorfen-downs
     path: play/dungeons/razorfen-downs.md
     category: play
@@ -172,6 +176,10 @@ nodes:
     path: play/dungeons/maraudon-purple.md
     category: play
     summary: The proven Maraudon purple-side route for the run leader, with its six legs, 135 pulls, five bosses, the level-50 full-run proof, its keys, its known gaps and its limits.
+  - id: play-dungeons-blackfathom-deeps
+    path: play/dungeons/blackfathom-deeps.md
+    category: play
+    summary: The proven Blackfathom Deeps route for the run leader, with its seven legs, 142 pulls, five bosses, the shrine event, the level-26 full-run proof, its keys, its known gaps and its limits.
   - id: play-dungeons-dire-maul-west
     path: play/dungeons/dire-maul-west.md
     category: play

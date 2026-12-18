@@ -36,10 +36,14 @@
 // No core includes; tested in tools/test_dungeon_follow_stall_policy.cpp.
 
 #include <cstdint>
+#include "FollowDeadZonePolicy.h"
 
 namespace ai
 {
-    // The bot counts as behind beyond its follow range plus this.
+    // The bot counts as behind beyond its follow range plus this, and never
+    // inside the shared follow dead zone (the open-world follow range is
+    // narrower than that zone, so its slack alone would rescue a bot the
+    // follow trigger still treats as in place).
     constexpr float kDungeonFollowStallSlackYd = 3.0f;
 
     // Moving less than this (2D) counts as standing still.
@@ -103,7 +107,7 @@ namespace ai
         // bot is left alone even while the rescue stays latched.
         bool Observe(uint32_t nowMs, float x, float y, float leaderDistance, float followRange, bool held)
         {
-            if (leaderDistance <= followRange + kDungeonFollowStallSlackYd)
+            if (FollowWithinDeadZone(leaderDistance, followRange + kDungeonFollowStallSlackYd))
             {
                 Reset(); // caught up: the core follow takes over again
                 return false;

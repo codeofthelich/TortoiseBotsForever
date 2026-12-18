@@ -176,24 +176,39 @@
   function shapeParams(unit, shape) {
     const s = normalizeShape(shape);
     if (!s || !unit) return null;
+    return writeShapeParams({}, unit, s, unit);
+  }
+
+  // Marker shapes are already normalized. Only unit-relative shapes move with the rendered footprint.
+  function writeShapeParams(out, unit, s, feet) {
+    out.k = s.k;
+    out.x = feet.x || 0;
+    out.z = feet.z || 0;
     if (s.k === "circle") {
       if (s.x != null && s.y != null) {
-        const p = worldPos(s.x, s.y, 0);
-        return { k: "circle", x: p.x, z: p.z, yaw: 0, length: s.r, radius: s.r, width: s.r * 2, angleRad: Math.PI * 2 };
+        out.x = s.x;
+        out.z = -s.y;
       }
-      return { k: "circle", x: unit.x || 0, z: unit.z || 0, yaw: 0, length: s.r, radius: s.r, width: s.r * 2, angleRad: Math.PI * 2 };
+      out.yaw = 0;
+      out.length = out.radius = s.r;
+      out.width = s.r * 2;
+      out.angleRad = Math.PI * 2;
+    } else if (s.k === "line" && s.seg) {
+      out.x = s.seg[0];
+      out.z = -s.seg[1];
+      const dx = s.seg[2] - out.x, dz = -s.seg[3] - out.z;
+      out.length = Math.hypot(dx, dz) || s.l;
+      out.yaw = Math.atan2(-dz, dx);
+      out.width = s.w;
+      out.angleRad = 0;
+    } else {
+      const baseYaw = unit.dirX != null && unit.dirZ != null ? facingYaw(unit.dirX, unit.dirZ) : (unit.facing || 0);
+      out.yaw = s.k === "back-cone" ? baseYaw + Math.PI : baseYaw;
+      out.length = s.l;
+      out.width = s.w;
+      out.angleRad = s.a * RAD;
     }
-    if (s.k === "line" && s.seg) {
-      const p0 = worldPos(s.seg[0], s.seg[1], 0);
-      const p1 = worldPos(s.seg[2], s.seg[3], 0);
-      const dx = p1.x - p0.x, dz = p1.z - p0.z;
-      const length = Math.hypot(dx, dz) || s.l;
-      const yaw = Math.atan2(-dz, dx);
-      return { k: "line", x: p0.x, z: p0.z, yaw, length, width: s.w, angleRad: 0 };
-    }
-    const baseYaw = unit.dirX != null && unit.dirZ != null ? facingYaw(unit.dirX, unit.dirZ) : (unit.facing || 0);
-    const yaw = s.k === "back-cone" ? baseYaw + Math.PI : baseYaw;
-    return { k: s.k, x: unit.x || 0, z: unit.z || 0, yaw, length: s.l, width: s.w, angleRad: s.a * RAD };
+    return out;
   }
 
   // One marker of a frame in the scene's coordinates, coloured by kind, with its facing as a unit vector.
@@ -403,11 +418,12 @@
       const s = stepsRaw[idx];
       if (!s || typeof s !== "object") continue;
       const x = +s.x || 0, y = +s.y || 0;
-      const wp = worldPos(x, y, 0);
+      const z = numberOrNull(s.z ?? s.wy ?? s.height);
+      const wp = worldPos(x, y, z);
       planSteps.push({
         i: s.i != null ? (Math.trunc(+s.i) || 0) : idx,
         k: cleanText(s.k || "move", 24).toLowerCase(),
-        x, y, wx: wp.x, wz: wp.z,
+        x, y, z, wx: wp.x, wy: wp.y, wz: wp.z,
         r: Number.isFinite(+s.r) && +s.r > 0 ? +s.r : 0,
         e: cleanText(s.e || "", 48),
         n: cleanText(s.n || "", 72),
@@ -419,10 +435,10 @@
     return {
       plan,
       planTitle: prettifyPlanName(plan),
-      state: ["running", "paused", "done"].includes(st) ? st : "running",
+      state: ["running", "paused", "done", "stopped"].includes(st) ? st : "running",
       step: Math.max(0, Math.trunc(+raw.step) || 0),
       steps: Math.max(planSteps.length, Math.trunc(+raw.steps) || 0),
-      leg: Math.max(0, Math.trunc(+raw.leg) || 0),
+      leg: typeof raw.leg === "string" ? cleanText(raw.leg, 96) : Math.max(0, Math.trunc(+raw.leg) || 0),
       kind: cleanText(raw.kind || "", 32).toLowerCase(),
       phase: cleanText(raw.phase || "", 48),
       label: cleanText(raw.label || "", 72),
@@ -1129,7 +1145,7 @@
       if (navScene && Array.isArray(navScene.tiles)) {
         for (let ti = 0; ti < navScene.tiles.length; ti++) {
           const t = navScene.tiles[ti];
-          if (!t || t.missing || !Array.isArray(t.vertices) || !t.vertices.length) continue;
+          if (!t || t.missing || !(Array.isArray(t.vertices) || ArrayBuffer.isView(t.vertices)) || !t.vertices.length) continue;
           const v = t.vertices;
           const step = Math.max(1, Math.floor((v.length / 3) / (useLocal ? 12000 : 4000)));
           for (let i = 0; i + 2 < v.length; i += 3 * step) {
@@ -1728,7 +1744,7 @@
       if (typeof unitById.forEach === "function") {
         unitById.forEach((u, k) => { if (u && u.name) nameCache.set(String(u.id || k), cleanText(u.name, 32)); });
       }
-      if (nameCache.size > 400) nameCache.delete(nameCache.keys().next().value);
+      while (nameCache.size > 400) nameCache.delete(nameCache.keys().next().value);
     }
 
     function push(incoming, unitById, fightStartedMs) {
@@ -2270,6 +2286,11 @@
         uMap.set(id, u);
         if (u.kind === "agent" || u.kind === "party") ensure(id, u);
       }
+      // Match the server's whole-fight totals, which include each member's pets.
+      function member(id) {
+        const u = uMap.get(String(id));
+        return u && u.kind === "pet" && u.owner ? uMap.get(String(u.owner)) : u;
+      }
       for (const ev of Array.isArray(addedEvents) ? addedEvents : []) {
         if (!ev) continue;
         const t = +ev.t || 0;
@@ -2277,8 +2298,8 @@
           if (!firstEventMs || t < firstEventMs) firstEventMs = t;
           if (t > lastEventMs) lastEventMs = t;
         }
-        const src = ev.src ? uMap.get(String(ev.src)) : null;
-        const dst = ev.dst ? uMap.get(String(ev.dst)) : null;
+        const src = member(ev.src);
+        const dst = member(ev.dst);
         const amt = Math.max(0, +ev.amount || 0);
         const hits = Math.max(1, Math.trunc(+ev.hits) || 1);
         if (ev.kind === "damage" && amt > 0) {
@@ -2325,6 +2346,8 @@
           heal_spells: healSpells,
         });
       }
+      // Roster entries alone must not mask a supplied rolling meter.
+      if (!units.some(r => r.damage || r.healing || r.taken || r.deaths)) units.length = 0;
       return { fight_ms: fightMs, units };
     }
 
@@ -2347,11 +2370,14 @@
       fallbackFight = optsOrMetric.fallbackFight || null;
     }
 
-    const useFight = scope === "fight" && ((meters && meters.fight && Array.isArray(meters.fight.units)) || (fallbackFight && Array.isArray(fallbackFight.units) && fallbackFight.units.length));
     let fightSrc = meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length ? meters.fight : null;
-    if (!fightSrc && useFight && fallbackFight) fightSrc = fallbackFight;
+    if (!fightSrc && fallbackFight && Array.isArray(fallbackFight.units) && fallbackFight.units.length) fightSrc = fallbackFight;
+    if (!fightSrc) scope = "now";
+    // The short window currently carries outgoing damage and healing only.
+    const hasWindowTaken = Array.isArray(meters?.units) && meters.units.some(r => r?.taken != null);
+    if (tab === "taken" && fightSrc && !hasWindowTaken) scope = "fight";
 
-    let src = useFight && fightSrc ? fightSrc.units : (meters && Array.isArray(meters.units) ? meters.units : null);
+    let src = scope === "fight" ? fightSrc.units : (meters && Array.isArray(meters.units) ? meters.units : null);
     if (!src || !src.length) {
       src = (Array.isArray(units) ? units : [])
         .filter((u) => u && (u.kind === "agent" || u.kind === "party") && ((+u.dps || 0) > 0 || (+u.hps || 0) > 0))
@@ -2361,7 +2387,7 @@
     const fightMs = fightSrc && +fightSrc.fight_ms > 0 ? Math.trunc(+fightSrc.fight_ms) : 0;
     const fightSec = fightMs > 0 ? Math.max(1, fightMs / 1000) : 1;
     const fightName = cleanText((fightSrc && fightSrc.name) || "", 64);
-    const rows = src.filter(Boolean).map((r) => {
+    const rows = src.filter(r => r && (tab !== "taken" || r.taken != null)).map((r) => {
       const damage = Math.max(0, +(r.damage != null ? r.damage : r.dmg) || 0);
       const healing = Math.max(0, +(r.healing != null ? r.healing : r.heal) || 0);
       const taken = Math.max(0, +r.taken || 0);
@@ -2390,7 +2416,7 @@
     };
     const rateFor = (r) => (tab === "heal" ? r.hps : (tab === "dmg" ? r.dps : 0));
 
-    rows.sort((a, b) => (valFor(b) - valFor(a)) || (rateFor(b) - rateFor(a)) || a.name.localeCompare(b.name));
+    rows.sort((a, b) => (valFor(b) - valFor(a)) || (rateFor(b) - rateFor(a)) || (a.name === "?") - (b.name === "?") || a.name.localeCompare(b.name));
     const sumVal = Math.max(1, rows.reduce((s, r) => s + valFor(r), 0));
     const top = rows.length ? Math.max(1, valFor(rows[0])) : 1;
     const totalDps = rows.reduce((s, r) => s + r.dps, 0);
@@ -2401,8 +2427,9 @@
       fight_ms: fightMs,
       fightName,
       durationText: fightMs > 0 ? formatMMSS(fightMs / 1000) : "",
+      hasWindowTaken,
       hasFightData: !!(meters && meters.fight && Array.isArray(meters.fight.units) && meters.fight.units.length),
-      scope: useFight ? "fight" : "now",
+      scope,
       metric: tab,
       tab,
       totalDps,
@@ -2638,8 +2665,7 @@
 
   // Smooth live position/facing interpolator between ~1-2s snapshots, with velocity extrapolation capped at 1s.
   function createLiveInterpolator() {
-    let snapAt = 0;
-    let prevSnapAt = 0;
+    let snapAt = 0, movingUntil = 0;
     let spanMs = 1500;
     const entries = new Map();
 
@@ -2688,9 +2714,10 @@
 
     function push(units, nowMs) {
       const curSample = new Map(sampleAt(nowMs).map((u) => [u.id, u]));
-      const dtMs = prevSnapAt > 0 ? nowMs - prevSnapAt : 1500;
+      const dtMs = entries.size ? nowMs - snapAt : 1500;
       const dtSec = Math.max(0.1, dtMs / 1000);
       spanMs = Math.max(250, Math.min(2500, dtMs));
+      movingUntil = 0;
       const next = new Map();
       for (const raw of Array.isArray(units) ? units : []) {
         if (!raw) continue;
@@ -2709,27 +2736,29 @@
             vx = dx * scale; vy = dy * scale; vz = dz * scale;
           }
         }
+        if (vx || vy || vz) movingUntil = nowMs + spanMs + 1000;
+        else if (from.x !== b.x || from.y !== b.y || from.z !== b.z || from.facing !== b.facing ||
+                 from.hp !== b.hp || from.power !== b.power) movingUntil = Math.max(movingUntil, nowMs + spanMs);
         next.set(b.id, { from, to: b, vx, vy, vz });
       }
       entries.clear();
       for (const [k, v] of next) entries.set(k, v);
-      prevSnapAt = snapAt || nowMs;
       snapAt = nowMs;
     }
 
     function clear() {
-      snapAt = 0;
-      prevSnapAt = 0;
+      snapAt = movingUntil = 0;
       spanMs = 1500;
       entries.clear();
     }
 
-    return { push, sample: sampleAt, clear };
+    return { push, sample: sampleAt, moving: now => now < movingUntil, clear };
   }
 
   function feedStatus(mode, ansState, lastFrameMs, nowMs, isDemo, paused, frameAgeMs) {
     if (isDemo) return { kind: paused ? "stale" : "demo", label: paused ? "Demo (Paused)" : "Demo", staleSec: 0 };
     if (mode === "replay") return { kind: paused ? "stale" : "live", label: paused ? "Replay (Paused)" : "Replay", staleSec: 0 };
+    if (paused) return { kind: "stale", label: "Live (Paused)", staleSec: 0 };
     if (ansState === "no-serve" || !lastFrameMs) return { kind: "nofeed", label: "No feed", staleSec: 0 };
     if (ansState === "waiting") return { kind: "stale", label: "Waiting", staleSec: 0 };
     const elapsed = Math.max(0, nowMs - lastFrameMs);
@@ -2739,7 +2768,7 @@
       const s = Math.max(8, Math.round(totalAge / 1000));
       return { kind: "stale", label: "Stale " + s + "s", staleSec: s };
     }
-    return { kind: paused ? "stale" : "live", label: paused ? "Live (Paused)" : "Live", staleSec: 0 };
+    return { kind: "live", label: "Live", staleSec: 0 };
   }
 
   // Synthetic walkable dungeon scene (corridor + ramp + pillared boss chamber + elevated dais) for ?demo=1&layout=dungeon.
@@ -3289,7 +3318,7 @@
     recordsURL, replayURL, vmapURL, assetURL, indexURL, terrainURL, placementsURL, globalPlacementsURL, modelURL, iconURL, tileKey, tileOfKey,
     miniPath, miniPaths, miniURL, castModel, castProgress, castLeftMs, speedOf, miniClip, thirdPersonYaw, nextUnit,
     tokenColor, unitClassColor, classColor, hpColor, powerColor, schoolColor, roleKind, roleColor, ringRadius, mixHex,
-    normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, normalizeFight, normalizeRun, prettifyPlanName,
+    normalizeIndex, normalizePlacements, availableTiles, normalizeAuras, normalizeShape, shapeParams, writeShapeParams, normalizeFight, normalizeRun, prettifyPlanName,
     markerModel, facingYaw, answerMap, fraction, interpolate, shortAngle, newTimeline, setRate, seek, playPause, advance,
     cleanText, setText, normalizeAnswer, normalizeScene, statusText, recordLabel, pollDue, formatMMSS, formatCompactNum,
     pickBoss, resolveTarget, isHostileEngaged, computeAutoFrame, isBeastName, creatureArchetype, creatureScaleSpec, shouldShowHostilePlate, classifyVmapTerrain, extractElevationInfo, computeAutoCutHeight, stepElevation, formatElevationLabel, isTotemUnit, totemElement, totemColor, summonSilhouette, shortOwnerName, shortOwnedChipName, isWalkableFloorHit, planWorldLabels, resolveFCTOverlap, createFCTRateLimiter, normalizeQuality, pickQualityForFrameMs, isRangedSpellHit, safeUnitName, eventKey, formatEventText, createEventStore, filterEvents, planFCTBatch, extractBoundaryEdges, mergeCollinearEdges, extractVerticalLevels, createCastTimeline, buildFightRecap,

@@ -20,10 +20,9 @@ public:
     }
 
 private:
-    // No "shoot" alternative: Frostbolt is refused "not ready" by every
-    // GCD, and on Turtle each wand shot renews the GCD, so one fallback
-    // kept the wand going (Zul'Farrak: frost mages wanded 30-33% of the
-    // fight at 76-83% mana). Out of mana the "no mana" row wands.
+    // No "shoot" alternative: a refused nuke must not start the wand here;
+    // the wand has its own rows (wand low mana, finish with wand,
+    // unaffordable).
     static ActionNode* frostbolt(PlayerbotAI* ai)
     {
         return new ActionNode("frostbolt",
@@ -39,7 +38,8 @@ private:
     // Gem spent or on cooldown must not end mana recovery: fall through
     // to the potion (then its drink alt) instead of leaving the bot with
     // nothing until Evocation cools down. Live H8: the gem row without a
-    // fallback left mages wanding below 5% once gem + evo were spent.
+    // fallback left mages wanding below the wand-mana line once gem + evo
+    // were spent.
     ACTION_NODE_A(mana_gem, "mana gem", "mana potion");
 
     static ActionNode* blast_wave(PlayerbotAI* ai)
@@ -114,13 +114,15 @@ void MageStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         NextAction::array(0, new NextAction("frostbolt", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "no mana",
+        "wand low mana",
         NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
 
-    // Each Turtle wand shot renews the GCD, so a running wand keeps every
-    // nuke "not ready" for as long as it runs. Stop it while the nuke is
-    // held back by that GCD alone (mana is there): above the nukes' rows
-    // (frostbolt/fireball NORMAL+1, scorch NORMAL+2), below the HIGH tier.
+    triggers.push_back(new TriggerNode(
+        "finish with wand",
+        NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
+
+    // ForeverCore: wand shots place no GCD, so the wand stop only answers
+    // the trigger API; WandManaMultiplier suppresses nukes in wand mode.
     triggers.push_back(new TriggerNode(
         "wand blocks nuke",
         NextAction::array(0, new NextAction("stop wand", ACTION_NORMAL + 5), NULL)));
@@ -441,8 +443,8 @@ void MageCcStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "polymorph",
         NextAction::array(0, new NextAction("polymorph", ACTION_INTERRUPT), NULL)));
 
-    // Each wand shot renews the GCD, so "polymorph" (needs the spell ready)
-    // never fires while a wand runs: stop the wand while a sheep waits.
+    // Keep the stop-wand row in the CC kit; on ForeverCore a cast interrupts
+    // the wand itself, so this only fires when the CC probe still says waiting.
     triggers.push_back(new TriggerNode(
         "wand blocks cc",
         NextAction::array(0, new NextAction("stop wand", ACTION_INTERRUPT + 1), NULL)));

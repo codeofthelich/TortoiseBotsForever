@@ -56,7 +56,8 @@ The bot verifies that the target does not have the *Weakened Soul* debuff before
 <summary>Healer off-spec damage and wand stops</summary>
 
 - **Off-spec DPS:** Enabled by default via the `offdps` strategy (`AiPlayerbot.EnableOffSpecStrategies`) per [healer off-DPS rules](overview.md#shared-bot-behaviors), casting *Shadow Word: Pain*, *Holy Fire*, *Smite*, *Starshards* (only above 50% mana and beyond 15 yards), or *Mind Blast* (*Holy Nova* into packed melee) against engaged mobs.
-- **Wand Stops:** The bot stops wanding as soon as a heal or a nuke needs the cast window. A separate `wand blocks cc` trigger stops wanding while a *Shackle Undead* cast is queued. A Holy or Discipline priest in a group checks every moment while it wands (not once per shot), so it stops the wand and heals within one wand swing of a hit.
+- **Wand threshold and finish:** Below `AiPlayerbot.LowMana` (default 15 %) a shadow priest wands as its main damage, keeping mana for heals, shields and emergencies; solo, a mob within three wand hits dies to the wand instead of another nuke. Healer priests keep their `healer should wand` rules (heals always outrank the wand) and use `AiPlayerbot.HealerWandManaPct` for their reserve.
+- **Wand Stops:** Healing or casting breaks the running wand by itself; the bot stops a healer's wand as soon as somebody needs a heal, the wand's mob is not engaged, or the run leader keeps the healer to heals. A `wand blocks cc` trigger also covers a queued *Shackle Undead*.
 
 </details>
 
@@ -74,7 +75,7 @@ The bot verifies that the target does not have the *Weakened Soul* debuff before
 - **Party Buffs:** Maintains *Power Word: Fortitude*, *Divine Spirit*, and *Shadow Protection*. Replaces single-target casts with group prayers (*Prayer of Fortitude*, etc.) when trained and reagents are stocked.
 - **Fear Ward:** Casts *Fear Ward* on the party tank first to prevent fear-based wipes, re-applying once the cooldown clears.
 - **Dispels:** Uses *Dispel Magic* on allies, and *Abolish Disease* (falling back to *Cure Disease*) on infected party members.
-- **Crowd Control:** Casts *Shackle Undead* on assigned undead CC marks (in dungeons only on the assigned mark unless `auto cc` is on; open world and raids also free-pick). *Psychic Scream* is off in dungeons, raids, and real-player groups unless that bot holds the `aoe fear` strategy ([`.bot strategy`](../play/commands/party-actions.md#strategies) `+aoe fear`; `-aoe fear` restores the default).
+- **Crowd Control:** Casts *Shackle Undead* on an undead CC target: an assigned mark always wins, and with `auto cc` on (the default for a real player's party in the open world and 5-man dungeons) it also shackles a loose undead that hits a non-tank group member or that member's pet, that the tank is not attacking or targeting and that is above 80% health. A healing priest leaves the add to a non-tank party bot whose automatic crowd control fits the creature first; open world and raids also free-pick. Damage dealers leave a shackled mob for the tank's target or the next valid one. *Psychic Scream* is off in dungeons, raids, and real-player groups unless that bot holds the `aoe fear` strategy ([`.bot strategy`](../play/commands/party-actions.md#strategies) `+aoe fear`; `-aoe fear` restores the default).
 - **Resurrection:** Revives fallen allies out of combat with *Resurrection* (dropping *Shadowform* first).
 
 ---

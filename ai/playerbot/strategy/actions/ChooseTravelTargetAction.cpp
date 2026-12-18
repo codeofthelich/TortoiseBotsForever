@@ -26,6 +26,7 @@
 #include "playerbot/policy/rpg/WorkIdlePolicy.h"
 #include "playerbot/policy/rpg/RpgMixerPolicy.h"
 #include "../../policy/gear/VendorTripPolicy.h"
+#include "runtime/policy/ah/AhBuyerPolicy.h"
 #include "playerbot/strategy/values/TravelValues.h"
 #include "host/TbHostShareMobs.h"
 #include "host/TbGameObjectUse.h"
@@ -350,7 +351,7 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
         if (path.size() < 2 || !spot.isPathTo(path, 3.0f) || spot.IsGuardedHostileTownFor(bot))
             continue;
 
-        if (!MovementAction::LaunchLandWalk(bot, spot))
+        if (!MovementAction::LaunchLandWalk(bot, spot, false, nullptr, "empty pick wander"))
             continue;
         if (AI_VALUE2(time_t, "manual time", "empty pick wander log") <= time(0))
         {
@@ -2011,6 +2012,18 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
+                    // Pool-empty or respawning herb/ore spawn (#1261): its pool has another member up, or it waits
+                    // on a respawn, so the walk would end at nothing. Map state, so it holds out of sight too.
+                    if ((destination->GetPurpose() == TravelDestinationPurpose::GatherMining ||
+                         destination->GetPurpose() == TravelDestinationPurpose::GatherHerbalism) &&
+                        !tbhost::travel::GatherSpawnLive(bot, *position))
+                    {
+                        ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - spawn not up", "debug travel");
+                        ++rejects["notspawned"];
+                        if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        continue;
+                    }
+
                     std::string blocker;
                     // Every purpose takes the same route check now (the short-hop
                     // bypass that a below-level-10 hand-in used to dodge is gone):
@@ -2784,16 +2797,15 @@ bool RequestTravelTargetAction::isUseful() {
             AI_VALUE2(time_t, "manual time", "vendor trip since"), time(0)))
         return false;
 
-    // One AH shopping journey at a time (issues #405, #779): a picked AH trip
-    // suppresses new buyer requests for ten minutes. Request-side only, like
-    // the vendor stamp above - AhBuyerTripNeeded is the trip's stored
-    // condition and must stay true while the bot walks. The seller leg keeps
-    // its own need and is not held back by a buyer stamp - the full seller
-    // condition, not "should ah sell" alone: that is true for any bot with
-    // fullish bags, and let a buyer with nothing to post re-pick every 35 s.
+    // One AH market journey at a time (issues #405, #779): a picked trip
+    // (seller or buyer) suppresses new AH requests for the pure policy's
+    // cooldown. Request-side only, like the vendor stamp above -
+    // AhBuyerTripNeeded is the trip's stored condition and must stay true
+    // while the bot walks.
     if (getQualifier() == std::to_string((uint32)TravelDestinationPurpose::AH) &&
-        !AI_VALUE2(bool, "group or", "should ah sell,can ah sell,following party") &&
-        AI_VALUE2(time_t, "manual time", "ah buyer trip since") + 10 * MINUTE > time(0))
+        !AI_VALUE2(bool, "group or", "following party") &&
+        ai::AhMarketTripCooldownActive(static_cast<uint64_t>(AI_VALUE2(time_t, "manual time", "ah buyer trip since")),
+            static_cast<uint64_t>(time(0))))
         return false;
 
     // Time-boxed blacklist set by MoveToTravelTargetAction on repeated move

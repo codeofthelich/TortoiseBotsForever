@@ -55,7 +55,7 @@ not need other players to find it.
 | `.bot lfg status` | Shows your entry: dungeon, role, the slots still missing and the bots already with you. |
 | `.bot lfg leave` | Leaves the fill and sends every bot it grouped with you back to its free life. |
 
-GameMasters have the same three verbs as `.tb lfg join|status|leave`; `.tb lfg status` shows every waiting player.
+Players have the same three verbs as `.tb lfg join|status|leave` for their own character (`.tb lfg status` shows only their own entry for a non-GM; a GameMaster sees every waiting player).
 
 Filling is demand-driven: with no listing and nobody waiting, no bot is grouped. The service is on by default
 ([`AiPlayerbot.RandomBotLftEnabled`](../server/settings/queues.md#aiplayerbotrandombotlftenabled)) and takes at most one
@@ -63,7 +63,9 @@ bot per pass ([`AiPlayerbot.RandomBotLftMaxFillsPerInterval`](../server/settings
 
 ### What the fill builds
 - A party is one tank, one healer and three damage dealers. Your own role takes its slot, so a solo damage dealer gets a tank, a healer and two other damage bots.
+- Your role is the one you picked in the Group Finder or the party role icon, then the role remembered from a solo role pick, then your specialization. Other human members use the same fallback, so two humans filling two roles leave only the missing seats for bots.
 - Bots come from the free pool of **your faction**: masterless, ungrouped, alive, level 10 or more, standing in the world, not in a battleground or its queue, not teleporting, not on a flight and not in combat. A bot of yours needs none of the masterless rules.
+- A bot answers a party role poll with its ordered role when it has one, otherwise its natural role; it avoids a human's tank or healer seat when its class can play another role, and its chosen role goes into the party's finder roles.
 - A bot fills a role its own spec covers: a tanking spec for the tank slot, a healing spec for the healer slot, anything for damage. With [`AiPlayerbot.RandomBotLftAllowRoleBorrow`](../server/settings/queues.md#aiplayerbotrandombotlftallowroleborrow) on, any class that has the kit may be pulled into a missing role instead.
 - The bot joins through the core's own invite and accept, wears the group's role bit, and is rebuilt into the role's kit (the same rebuild `.tb role` runs). When the party breaks up or you leave, its role and group are cleared again. Your own bots keep their master and are not sent back to the pool.
 

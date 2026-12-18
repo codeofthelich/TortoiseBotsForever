@@ -1,13 +1,13 @@
 #pragma once
 
-// TortoiseBots.Pool.ClientPairs (off by default): the race/class pairs the client's character creation screen offers, so
-// the pool never rolls a combination a player could not create. ForeverCore's playercreateinfo allows more (a tauren
-// paladin). A filter on the pair the composition already picked, so PoolCompositionPolicy.h is unchanged.
+// TortoiseBots.Pool.ClientPairs: kept for installations that set it, but the pool's pair source is now always the Forever
+// table (ForeverRacePairs.h): every composition and every creation path already uses only pairs a player can create on
+// the Forever client. This header remains as the pair filter for the creation sequence: the pool races that cannot be a
+// lineage alt's fixed class, and the same-race class fallback (a no-op for an already allowed pair).
 //
-// The table is World of Warcraft: Forever's (build 1.60.1.71346, its CharBaseInfo): the vanilla pairs plus the six Forever
-// additions (human hunter, orc mage, dwarf shaman, undead paladin, gnome priest, troll warlock) and the two Skyborne races.
-// 56 pairs, 28 per faction.
+// The table is the one Forever table: 56 pairs, 28 per faction (forever/data/forever-race-class-pairs.csv).
 
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "ai/playerbot/policy/world/PoolCompositionPolicy.h"
 
 #include <cstdint>
@@ -17,45 +17,6 @@ namespace TortoiseBots
 namespace world
 {
 
-// The classes a race can be in the client, as a bit mask of `1 << class id` (0 = no pair).
-inline std::uint16_t ClientClassMask(std::uint8_t race)
-{
-    switch (race)
-    {
-        case RaceHuman:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassPaladin) | (1u << ClassHunter) | (1u << ClassRogue) |
-                (1u << ClassPriest) | (1u << ClassMage) | (1u << ClassWarlock));
-        case RaceOrc:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassHunter) | (1u << ClassRogue) | (1u << ClassShaman) |
-                (1u << ClassMage) | (1u << ClassWarlock));
-        case RaceDwarf:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassPaladin) | (1u << ClassHunter) | (1u << ClassRogue) |
-                (1u << ClassPriest) | (1u << ClassShaman));
-        case RaceNightElf:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassHunter) | (1u << ClassRogue) | (1u << ClassPriest) |
-                (1u << ClassDruid));
-        case RaceUndead:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassPaladin) | (1u << ClassRogue) | (1u << ClassPriest) |
-                (1u << ClassMage) | (1u << ClassWarlock));
-        case RaceTauren:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassHunter) | (1u << ClassShaman) | (1u << ClassDruid));
-        case RaceGnome:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassRogue) | (1u << ClassPriest) | (1u << ClassMage) |
-                (1u << ClassWarlock));
-        case RaceTroll:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassHunter) | (1u << ClassRogue) | (1u << ClassPriest) |
-                (1u << ClassShaman) | (1u << ClassMage) | (1u << ClassWarlock));
-        case RaceSkyborneAlliance:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassHunter) | (1u << ClassRogue) | (1u << ClassMage) |
-                (1u << ClassDruid));
-        case RaceSkyborneHorde:
-            return std::uint16_t((1u << ClassWarrior) | (1u << ClassHunter) | (1u << ClassRogue) | (1u << ClassShaman) |
-                (1u << ClassDruid));
-        default:
-            return 0;
-    }
-}
-
 // The pool races the client does not offer this class, as `CompositionRaceBit`s: a lineage alt's class is fixed, so adding
 // them to its retired races leaves only the client's races to roll.
 inline std::uint16_t NonClientRaceBits(std::uint8_t klass)
@@ -64,7 +25,7 @@ inline std::uint16_t NonClientRaceBits(std::uint8_t klass)
                                                RaceTroll, RaceSkyborneAlliance, RaceSkyborneHorde };
     std::uint16_t bits = 0;
     for (std::uint8_t race : kRaces)
-        if (klass >= 16 || !(ClientClassMask(race) & (1u << klass)))
+        if (klass >= 16 || !(ForeverClassMask(race) & (1u << klass)))
             bits = std::uint16_t(bits | CompositionRaceBit(race));
     return bits;
 }
@@ -73,7 +34,7 @@ inline std::uint16_t NonClientRaceBits(std::uint8_t klass)
 // by `roll` so the sequence stays deterministic. A race outside the table is left to the core's own refusal.
 inline PoolComposition ClientPair(PoolComposition pick, std::uint32_t roll)
 {
-    std::uint16_t const mask = ClientClassMask(pick.race);
+    std::uint16_t const mask = ForeverClassMask(pick.race);
     if (!mask || (pick.klass < 16 && (mask & (1u << pick.klass)) != 0))
         return pick;
 

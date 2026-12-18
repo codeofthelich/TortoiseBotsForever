@@ -114,11 +114,11 @@ class ReviveReturnWiring(unittest.TestCase):
         policy = text("runtime/DungeonRunPolicy.h")
         self.assertIn("if (standRowReturn && !r.wipeReturnDue)\n            r.standArrivalOwed = true;", policy)
         self.assertIn("!WipeReturnDecided(r) && !WipeReturnApplies(f) && PullOffStandAtRow(r, f)", policy)
-        # no move order onto a stand nobody read
+        # no move order onto a stand nobody read (the resume gate's filtered read is no read: StandRefusedStandTick)
         gate = policy[policy.index("inline bool StandArrivalGate("):]
         gate = gate[:gate.index("inline bool StandPullGuard(")]
-        self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
-                        gate.index("order = MoveOrder(stand.x, stand.y, stand.z, false);"))
+        self.assertLess(gate.index("RescueLiveReachFull(f, stand.x, stand.y, stand.z) == nullptr"),
+                        gate.index("std::string const move = MoveOrder(stand.x, stand.y, stand.z, false);"))
 
     def test_the_recovery_rest_waits_for_the_stand_arrival(self):
         policy = text("runtime/DungeonRunPolicy.h")
@@ -164,7 +164,7 @@ class ReviveReturnWiring(unittest.TestCase):
         walk = policy[policy.index("inline void StartWalkBack("):]
         walk = walk[:walk.index("// Issue #828 (live wipes of Shadowfang Keep")]
         # the debt is latched before the rescue can return: the rescue lands short of a rest or hold stand
-        debt = walk.index("if (standRow != static_cast<std::size_t>(-1))\n        r.standArrivalOwed = true;")
+        debt = walk.index("if (standRow != static_cast<std::size_t>(-1))\n    {\n        r.standArrivalOwed = true;")
         self.assertLess(debt, walk.index("if (PlacedRunRescue(r, f))"))
         self.assertEqual(walk.count("PlacedRunRescue(r, f)"), 1)
 
@@ -175,8 +175,9 @@ class ReviveReturnWiring(unittest.TestCase):
         gate = gate[:gate.index("\n}\n")]
         self.assertIn("if (!r.standArrivalOwed || r.standRefused || !r.plan)", gate)
         self.assertIn("standIdx != r.walkBackIdx", gate)
-        # the read comes first: no walk into a held stand, and a held read is the return's own refusal
-        self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
+        # the read comes first: no walk into a held stand, and a held read is the return's own refusal (the resume
+        # gate's filtered read is no read of the stand: RescueLiveReachFull)
+        self.assertLess(gate.index("RescueLiveReachFull(f, stand.x, stand.y, stand.z) == nullptr"),
                         gate.index("r.standRefused = true;"))
         self.assertIn("StandPointRefused(f, stand)", gate)
         # the walk to the point (the move that enters the stand) reads it first; the approach hops above do not
@@ -185,7 +186,7 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertEqual(walk.count("StandReplayReadGate(r, f, dt)"), 1)
         gate_at = walk.index("StandReplayReadGate(r, f, dt)")
         self.assertLess(walk.index("if (!f.seen && !(r.phase == Phase::Walk"), gate_at)
-        self.assertLess(gate_at, walk.index("if (WalkTo(r, f, p.x, p.y, p.z, direct, dt, order))"))
+        self.assertLess(gate_at, walk.index("bool const reachedPoint = WalkTo(r, f, p.x, p.y, p.z, direct, dt, order, walkArriveYd);"))
 
 
 if __name__ == "__main__":

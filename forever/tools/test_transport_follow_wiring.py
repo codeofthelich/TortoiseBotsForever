@@ -204,7 +204,7 @@ class TransportFollowWiring(unittest.TestCase):
         # host catch-up's teleport would land on the deck (or in the shaft), so it brakes too.
         mgr = (ROOT / "forever/src/TbBotMgr.cpp").read_text()
         self.assertIn('else if (master->GetTransport())\n            reason = "master aboard";', mgr)
-        self.assertLess(mgr.index('reason = "master aboard";'), mgr.index("me->TeleportTo(master->GetWorldLocation())"))
+        self.assertLess(mgr.index('reason = "master aboard";'), mgr.index("me->TeleportTo(landing)"))
 
     def test_no_post_exit_recovery_teleport(self):
         # The board and the leave are relocations themselves, so the round-4 stuck watch has no work left: a bot is

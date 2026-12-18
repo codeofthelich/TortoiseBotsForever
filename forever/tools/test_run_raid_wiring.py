@@ -245,6 +245,7 @@ def check_boundaries():
     # The breath watch's order has to reach a bot the stealth, prowl and wait-for-attack multipliers hold back, so their
     # three allow-lists change with it (one action name each); nothing else in those files belongs to the run.
     settled = {"ai/playerbot/DungeonPlanMgr.cpp", "ai/playerbot/DungeonPlanMgr.h",
+               "ai/playerbot/strategy/generic/PullStrategy.cpp", "ai/playerbot/strategy/generic/PullStrategy.h",
                "ai/playerbot/strategy/rogue/RogueStrategy.cpp", "ai/playerbot/strategy/druid/DpsFeralDruidStrategy.cpp",
                "ai/playerbot/strategy/generic/CombatStrategy.cpp",
                "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",

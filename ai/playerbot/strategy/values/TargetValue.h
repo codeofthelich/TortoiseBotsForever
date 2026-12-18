@@ -52,6 +52,15 @@ namespace ai
         // (sheep, sap, gouge, shackle, hibernate, trap, seduction, ...), a
         // fear or a banish. Frost Nova's root is not crowd control here.
         static bool IsCrowdControlled(PlayerbotAI* ai, Unit* unit);
+        // A unit damage dealers must leave: damage-breakable CC, fear, banish,
+        // roots or a stun, unless a skull mark orders it killed. The helper
+        // also reads HasBreakableCC so sleep, repentance and the other
+        // breakable auras stay covered.
+        static bool IsCrowdControlledForDamage(PlayerbotAI* ai, Unit* unit);
+        // True when `unit` is crowd-controlled and another uncontrolled
+        // attacker remains: leave it and take the next target. When every
+        // remaining enemy is held the pick falls back to it so the fight ends.
+        static bool SkipsCrowdControlledTarget(PlayerbotAI* ai, Unit* unit);
         // `caster`'s cast bar is a crowd-control spell aimed at `target`.
         static bool IsCastingCcAt(Unit* caster, Unit* target);
         // The spell carries a crowd-control mechanic (polymorph, banish,

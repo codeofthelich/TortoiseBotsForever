@@ -33,7 +33,7 @@ struct StepView
 {
     int leg = 0;
     std::string kind;       // the plan row's kind (move, pull, boss ...)
-    float x = 0.0f, y = 0.0f, radius = 0.0f;
+    float x = 0.0f, y = 0.0f, z = 0.0f, radius = 0.0f;
     uint32_t entry = 0;
     std::string label;      // the row's comment
 };
@@ -178,6 +178,7 @@ inline std::vector<CT::RunStepInfo> StepWindow(RunView const& run)
         info.kind = s.kind;
         info.x = s.x;
         info.y = s.y;
+        info.z = s.z;
         info.radius = s.radius;
         info.entry = s.entry;
         info.label = s.label;

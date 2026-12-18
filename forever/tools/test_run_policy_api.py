@@ -29,6 +29,11 @@ class RunPolicyApiTest(unittest.TestCase):
         self.assertEqual(["#define TB_RUN_POLICY_BODY_TU 1", '#include "runtime/DungeonRunPolicy.h"'], code,
                          "a header included before DungeonRunPolicy.h would repeat the declared default arguments")
 
+    def test_player_led_does_not_manually_inline_declare_dungeon_run_fns(self):
+        with open(os.path.join(ROOT, "runtime", "PlayerLedPolicy.h"), encoding="utf-8") as f:
+            player_led = f.read()
+        self.assertNotIn("inline void ForgetLootAhead", player_led)
+
 
 if __name__ == "__main__":
     unittest.main()

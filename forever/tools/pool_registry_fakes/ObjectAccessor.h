@@ -5,12 +5,16 @@
 #include "ObjectGuid.h"
 #include "Player.h"
 
+#include <map>
+
 class ObjectAccessor
 {
 public:
     static Player* FindConnectedPlayer(ObjectGuid guid)
     {
-        static Player player;
-        return fakeConnectedPlayers.count(guid.GetCounter()) ? &player : nullptr;
+        uint64 const counter = guid.GetCounter();
+        if (!fakeConnectedPlayers.count(counter))
+            return nullptr;
+        return &fakePlayerObjects[counter];
     }
 };

@@ -5,8 +5,12 @@
 #include "playerbot/strategy/actions/SellAction.h"
 #include "runtime/policy/provision/NearbyServicePolicy.h"
 #include "Mail.h"
+#include "Bag.h"
 #include "Player.h"
+#include "ItemTemplate.h"
 #include "host/TbBackpackSlots.h"
+#include "host/TbHostAuction.h"
+#include "playerbot/policy/ah/AhSellPolicy.h"
 #include "runtime/GuildOrderStore.h"
 #include "playerbot/strategy/values/GuildValues.h"
 #include "TrainerValues.h"
@@ -16,6 +20,8 @@
 #include "runtime/HireLifecycle.h"
 #include "runtime/AltBotService.h"
 #include "playerbot/policy/gear/VendorWeaponUpgradePolicy.h"
+#include "host/gear/TbGearRatingPure.h"
+#include "host/gear/TbGearSourceTier.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbGuidKey.h"
@@ -99,71 +105,149 @@ static bool TrainerServiceNeeded(PlayerbotAI* ai)
 // Cost (finding 7): no RESET_AI_VALUE2 here - the cached "free money for"
 // value (normal checkInterval) is read as-is; the cheap phase gate already
 // ran in the caller before this is evaluated.
+template <typename Fn>
+static void ForEachBagItem(Player* bot, Fn&& fn)
+{
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
+    {
+        if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            fn(item);
+    }
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = bot->GetBagByPos(bagSlot);
+        if (!bag)
+            continue;
+        for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
+        {
+            if (Item* item = bag->GetItemByPos(slot))
+                fn(item);
+        }
+    }
+}
+
+// TBF gear rating (issue #1284): per-slot against the level norm, with a
+// PvP slot counted as exactly the norm so a WSG trinket never lifts the
+// rating of weak slots around it.
+static TortoiseBots::gear::GearRating RateBotGear(Player* bot)
+{
+    using namespace TortoiseBots::gear;
+    GearRatingSlot slots[EQUIPMENT_SLOT_END] = {};
+    size_t count = 0;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
+            continue;
+        if (slot == EQUIPMENT_SLOT_OFFHAND)
+        {
+            Item* mainHand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+            ItemTemplate const* mainProto = mainHand ? mainHand->GetTemplate() : nullptr;
+            if (!mainProto || mainProto->GetInventoryType() == INVTYPE_2HWEAPON)
+                continue;
+        }
+        if (slot == EQUIPMENT_SLOT_RANGED && bot->GetClass() != CLASS_HUNTER)
+            continue;
+        Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+        GearRatingSlot& sample = slots[count++];
+        sample.empty = proto == nullptr;
+        sample.itemLevel = proto ? static_cast<uint16>(proto->GetBaseItemLevel()) : 0;
+        sample.pvp = proto && GearItemIsPvp(item->GetEntry());
+    }
+    return RateGearSlots(slots, count, bot->GetLevel());
+}
+
+static uint32 CountWeakGearSlots(Player* bot)
+{
+    return RateBotGear(bot).belowNormSlots;
+}
+
+struct MarketSellableScan
+{
+    uint32 count = 0;
+    uint32 minDeposit = 0;
+};
+
+static MarketSellableScan ScanMarketSellables(Player* bot)
+{
+    MarketSellableScan out;
+    ForEachBagItem(bot, [&](Item* item)
+    {
+        ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+        if (!proto)
+            return;
+        if (proto->GetClass() == ITEM_CLASS_QUEST || item->IsSoulBound() || item->IsEquipped())
+            return;
+        if (proto->GetQuality() < ITEM_QUALITY_UNCOMMON)
+            return;
+        if (ai::IsAhProfessionTool(proto->GetId(), false))
+            return;
+        if (proto->GetClass() == ITEM_CLASS_PROJECTILE)
+            return;
+        if (proto->GetClass() == ITEM_CLASS_CONSUMABLE &&
+            (proto->GetSubClass() == ITEM_SUBCLASS_FOOD_DRINK || proto->GetSubClass() == ITEM_SUBCLASS_CONSUMABLE_OTHER))
+            return;
+        ++out.count;
+        uint32 const deposit = ItemUsageValue::GetAhDepositCost(proto, item->GetCount());
+        if (deposit && (out.minDeposit == 0 || deposit < out.minDeposit))
+            out.minDeposit = deposit;
+    });
+    return out;
+}
+
 bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
 {
-    Player* bot = ai->GetBot();
+    Player* bot = ai ? ai->GetBot() : nullptr;
     if (!bot)
         return false;
-    if (bot->GetLevel() < ai::kBuyerTripMinLevel)
+    AiObjectContext* context = ai->GetAiObjectContext();   // AI_VALUE2 reads it
+    if (!sRandomBotFacade.IsFreeBot(bot) || !sRandomBotFacade.IsRandomBot(bot))
         return false;
     if (ai->HasActivePlayerMaster() || ai->HasRealPlayerMaster())
         return false;
-    if (!sRandomBotFacade.IsRandomBot(bot))
-        return false;
     if (TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID()))
         return false;
-    // Never pull a grouped / LFT / BG / instance bot off to shop. No
-    // sLFTMgr include in this TU (the LFT seam lives behind the module
-    // runtime); the lease + IsBotAvailableForMarket + travel-blocked guards
-    // below stay authoritative, so a queued bot is never moved by this flag
-    // alone - but fail closed here on what this TU can see.
-    if (bot->GetGroup())
-        return false;
-    if (bot->InBattleground() || bot->InBattlegroundQueue())
-        return false;
-    if (Map* map = bot->GetMap())
-        if (map->IsDungeon() || map->IsBattleground())
-            return false;
-    AiObjectContext* context = ai->GetAiObjectContext();
-
-    // ONE money rule: spendable "free money for anything" must cover the
-    // policy floor - exactly the purse AhBidAction will read on arrival.
-    // Early financial exit (Issue #518): evaluate cheap coin check first.
-    uint32 spendable = AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::anything);
-    if (spendable < ai::kBuyerTripMinSpareCopper)
+    if (bot->GetLevel() < ai::kAhMarketTripMinLevel)
         return false;
 
-    // Parked after a failed or empty AH search: stay parked like every other
-    // purpose instead of re-requesting every tick (finding 9).
-    if (AI_VALUE2(time_t, "manual time", "no travel purpose until::" + std::to_string((uint32)TravelDestinationPurpose::AH)) > time(0))
+    AhMarketTripFacts facts;
+    facts.freePoolBot = true;
+    facts.hasRealPlayerMaster = false;
+    facts.hired = false;
+    facts.grouped = bot->GetGroup() != nullptr;
+    facts.alive = bot->IsAlive();
+    facts.inCombat = bot->IsInCombat();
+    facts.inBattleground = bot->InBattleground() || bot->InBattlegroundQueue();
+    Map* map = bot->GetMap();
+    facts.inDungeon = map && map->IsDungeon();
+    facts.overworld = WorldPosition(bot).isOverworld();
+    facts.auctionEnabled = tbhost::ah::IsWorldAuctionEnabled();
+    facts.parked = AI_VALUE2(time_t, "manual time", "no travel purpose until::" +
+        std::to_string((uint32)TravelDestinationPurpose::AH)) > time(0);
+    if (facts.grouped || !facts.alive || facts.inCombat || facts.inBattleground || facts.inDungeon ||
+        !facts.overworld || !facts.auctionEnabled || facts.parked)
         return false;
-    // One trip at a time: the "ah buyer trip since" stamp is checked on the
-    // request side only (RequestTravelTargetAction::isUseful), like the
-    // vendor/trainer stamps. This need is also the in-flight trip's stored
-    // condition, so checking the stamp here dropped every buyer trip at its
-    // first status check (issue #779).
-    // Same-continent reachability (finding 3): the bot's own map must hold
-    // an AH house it can actually be routed to. The destination search
-    // reports cross-map houses as FLT_MAX (unroutable); mirror that here via
-    // the cached entry positions ("entry guidps": per-entry spawn points with
-    // map ids, no world scan) filtered to AH-purpose entries.
-    // Precalculated static map set (Issue #518): populated once on first evaluation via
-    // zero-copy reference lookups, avoiding per-bot map queries in the hot path.
-    // Overworld auction house locations are assumed static across server runtime.
+    facts.level = bot->GetLevel();
+    facts.spendableCopper = AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::anything);
+    facts.ahMoneyCopper = AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah);
+    facts.weakOrEmptySlots = CountWeakGearSlots(bot);
+    facts.underGeared = TortoiseBots::gear::GearRatingUnderGeared(RateBotGear(bot));
+    MarketSellableScan const sellable = ScanMarketSellables(bot);
+    facts.sellableLootCount = sellable.count;
+    facts.depositCopper = sellable.minDeposit;
+
+    // Same-continent reachability: the destination search has no cross-map
+    // path; mirror it from the boot-built auctioneer map set.
     static std::unordered_set<uint32> ahMaps;
     static std::once_flag ahMapsInitOnce;
     std::call_once(ahMapsInitOnce, []() {
-        // The maps are collected with the purpose map at boot: the spawn index is released after the boot build and
-        // rebuilding it here would pay that cost on a bot tick.
         for (uint32 mapId : tbhost::travel::AuctionHouseMaps())
             ahMaps.insert(mapId);
     });
+    bool const sameMapHouse = ahMaps.find(bot->GetMapId()) != ahMaps.end();
+    facts.sameContinentHouse = ai::BuyerTripSameContinent(bot->GetMapId(), sameMapHouse);
 
-    bool sameMapHouse = (ahMaps.find(bot->GetMapId()) != ahMaps.end());
-    if (!ai::BuyerTripSameContinent(bot->GetMapId(), sameMapHouse))
-        return false;
-
-    return true;
+    return AhMarketTripNeeded(facts);
 }
 
 bool CanBuyValue::Calculate()
@@ -688,10 +772,22 @@ bool ShouldSellValue::GroupMemberLeavingForVendor(PlayerbotAI* ai)
 //the bot holds stock worth listing (the "can ah sell" count), or an AH item is
 //damaged enough that repairing it would cost real money. The city trip reads
 //this value on its own, so the stock test cannot be left to "can ah sell".
+bool ai::CanAHSellMarket(PlayerbotAI* ai)
+{
+    Player* bot = ai ? ai->GetBot() : nullptr;
+    if (!bot || !ai->HasStrategy("rpg vendor", BotState::BOT_STATE_NON_COMBAT))
+        return false;
+    MarketSellableScan const sellable = ScanMarketSellables(bot);
+    if (sellable.count == 0)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();   // AI_VALUE2 reads it
+    return AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah) >= sellable.minDeposit;
+}
+
 bool ShouldAHSellValue::Calculate()
 {
     if (AI_VALUE(uint8, "bag space") > 80 && //We need space so we want to try to AH items anyway.
-        AI_VALUE2(uint32, "item count", "usage " + std::to_string((uint8)ItemUsage::ITEM_USAGE_AH)) > 1)
+        bot && ScanMarketSellables(bot).count > 0)
         return true;
 
     std::list<Item*> items = AI_VALUE2(std::list<Item*>, "inventory items", "inventory");

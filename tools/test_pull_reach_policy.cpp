@@ -10,6 +10,9 @@
     } \
 } while (0)
 
+using ai::BodyPullApproach;
+using ai::BodyPullSameFloor;
+using ai::ChooseBodyPullApproach;
 using ai::PullApproachExpired;
 using ai::PullApproachFacts;
 using ai::PullApproachHeadway;
@@ -75,6 +78,16 @@ int main()
     // The first sample after the order anchors the clock, never expires it.
     CHECK(PullApproachHeadway(45.0f, 0.0f, false, false));
     std::cout << "  [PASS] first sample anchors the clock\n";
+
+    // A body pull on one floor still chases, with or without a navmesh path.
+    CHECK(BodyPullSameFloor(100.0f, 103.0f));
+    CHECK(!BodyPullSameFloor(90.0f, 80.0f));
+    CHECK(ChooseBodyPullApproach(true, true) == BodyPullApproach::Chase);
+    CHECK(ChooseBodyPullApproach(true, false) == BodyPullApproach::Chase);
+    // Across floors: a complete path is walked, a missing/incomplete path refuses.
+    CHECK(ChooseBodyPullApproach(false, true) == BodyPullApproach::WalkPath);
+    CHECK(ChooseBodyPullApproach(false, false) == BodyPullApproach::Refuse);
+    std::cout << "  [PASS] body pull only chases on its own floor\n";
 
     std::cout << "pull reach policy: ok\n";
     return 0;

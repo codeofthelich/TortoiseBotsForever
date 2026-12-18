@@ -14,6 +14,18 @@ namespace ai
         virtual void InitNonCombatTriggers(std::list<TriggerNode*>& triggers) override;
         virtual void InitReactionTriggers(std::list<TriggerNode *>& triggers) override;
         virtual void InitDeadTriggers(std::list<TriggerNode *>& triggers) override;
+        virtual void InitCombatMultipliers(std::list<Multiplier*>& multipliers) override;
+    };
+
+    // Wand casters (mage, priest, warlock) below the wand-mana threshold or
+    // finishing a solo mob with the wand: mana-costing damage spells yield
+    // to the wand, while heals, shields, buffs and crowd control stay.
+    class WandManaMultiplier : public Multiplier
+    {
+    public:
+        WandManaMultiplier(PlayerbotAI* ai) : Multiplier(ai, "wand mana") {}
+
+        virtual float GetValue(Action* action) override;
     };
 
     class ClassPvpStrategy

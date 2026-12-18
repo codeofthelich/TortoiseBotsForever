@@ -216,6 +216,7 @@ namespace ai
     {
     public:
         PetAttackAction(PlayerbotAI* ai) : Action(ai, "pet attack") {}
+        Unit* GetTarget() override;
         bool Execute(Event& event) override;
         bool isUseful() override;
     };
