@@ -164,6 +164,7 @@
 #include "host/TbBotSay.h"
 #include "host/TbBotChat.h"
 #include "host/TbHostLfgFill.h"
+#include "host/TbHostLfgRoles.h"
 #include "host/chat/TbChatCmd.h"
 #include "host/chat/TbChatIn.h"
 #include "host/TbAddonChannel.h"
@@ -1123,6 +1124,8 @@ public:
         tbhost::summon::OnPacket(session, packet);
         // #359: a charter offer names its sender only on the sending session (host/TbHostAltGuild.cpp).
         tbhost::altguild::OnPacket(session, packet);
+        // #1283: the role a player picked in LFG (CMSG_PERKS_PROGRAM_REQUEST_REFUND) or with CMSG_SET_ROLE.
+        TortoiseBots::lfgroles::OnPacket(session, packet);
 #endif
     }
 };
