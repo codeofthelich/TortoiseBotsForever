@@ -205,7 +205,9 @@ How far in yards a bot stays responsive to its leader and to combat calls.
 <details>
 <summary>How it works in detail</summary>
 
-Several follow and movement checks use this radius to decide that a bot is far behind: past it, a follower can mount up to catch up (see [`AiPlayerbot.BoostFollow`](party.md#aiplayerbotboostfollow)), and a long walk's path is shortened where it safely can be.
+Several follow and movement checks use this radius to decide that a bot is far behind: past it, a follower can mount up to catch up (see [`AiPlayerbot.BoostFollow`](party.md#aiplayerbotboostfollow)), and a long walk's path is shortened where it safely can.
+
+When the bot's master, group leader or party tank is in combat on the same map and instance, that member's attackers count for the bot out to this radius instead of `AiPlayerbot.SightDistance`, and a healer's heal-target pick reaches the tank out to this radius so the healer can walk into heal range. A stay, hold or passive order still takes precedence: the bot does not join the distant fight.
 
 </details>
 
