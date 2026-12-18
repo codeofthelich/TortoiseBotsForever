@@ -1537,6 +1537,7 @@ bool PlayerbotAIConfig::Initialize()
     actionLogMaxAgeDays = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.ActionLogMaxAgeDays", 3)));
     actionLogDir = ai::botdiag::ActionLogDir(logsDirPath());
     actionCountsLog = config.GetBoolDefault("AiPlayerbot.ActionCountsLog", false);
+    movementReasonLog = config.GetBoolDefault("AiPlayerbot.MovementReasonLog", false);
     healerDiagnostics = config.GetBoolDefault("AiPlayerbot.HealerDiagnostics", false);
     botLogFile = config.GetStringDefault("AiPlayerbot.BotLogFile", "");
     {

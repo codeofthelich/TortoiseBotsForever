@@ -4474,7 +4474,8 @@ void PlayerbotAI::UpdatePortalFollow(Player* master, Group* group)
         {
             m_portalFollowMoveMs = nowMs;
             MovementAction::LaunchLandWalk(bot, WorldPosition(portal->GetMapId(),
-                portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ()));
+                portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ()),
+                false, nullptr, "portal follow");
         }
         return;
     }
@@ -4692,7 +4693,8 @@ void PlayerbotAI::UpdatePartyFlight(Player* master, Group* group)
                         m_partyFlightMoveMs = nowMs;
                         // The flight-master walk, checked like the portal walk
                         // above: no navmesh path means hold, not a shortcut.
-                        MovementAction::LaunchLandWalk(bot, WorldPosition(fromMapId, destX, destY, destZ));
+                        MovementAction::LaunchLandWalk(bot, WorldPosition(fromMapId, destX, destY, destZ),
+                            false, nullptr, "party flight");
                     }
                     return;
                 }
