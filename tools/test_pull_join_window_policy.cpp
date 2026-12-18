@@ -395,6 +395,21 @@ int main()
     }
     std::cout << "  [PASS] lead_keyed_never_releases_before_landing\n";
 
+    // #1296: an unlanded window still frees a held bot that is hit, and the DPS once the whole pack is on the tank
+    {
+        ai::PullLeadFacts f;
+        f.landed = false; f.elapsedSeconds = 1; f.minSeconds = 5; f.tankAlive = true;
+        f.botIsVictim = true;
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "hit");
+        f.botIsVictim = false; f.packUnits = 2; f.packOnTank = 2;
+        CHECK(ai::PullLeadReleaseReason(f) == nullptr);      // before the join delay
+        f.elapsedSeconds = 5;
+        CHECK(std::string(ai::PullLeadReleaseReason(f)) == "tank-first");
+        f.packOnTank = 1;
+        CHECK(ai::PullLeadReleaseReason(f) == nullptr);      // one mob still off the tank
+    }
+    std::cout << "  [PASS] unlanded_window_releases_on_hit_and_pack_on_tank\n";
+
     // lead_keyed_cap_releases
     {
         ai::PullLeadFacts f;
