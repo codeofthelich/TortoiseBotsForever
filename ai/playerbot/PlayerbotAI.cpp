@@ -531,8 +531,8 @@ void PlayerbotAI::UpdateStaleCombatMobs(uint32 elapsed)
     staleCombatNoVictimSince.swap(seen);
     for (Creature* creature : stale)
     {
-        TC_LOG_INFO("tortoisebots", "[1296] stale-combat-evade bot={} mob={} entry={} pos={:.1f},{:.1f},{:.1f}",
-            bot->GetName(), creature->GetName(), creature->GetEntry(), creature->GetPositionX(), creature->GetPositionY(),
+        sLog.outString("[1296] stale-combat-evade bot=%s mob=%s entry=%u pos=%.1f,%.1f,%.1f", bot->GetName().c_str(),
+            creature->GetName().c_str(), creature->GetEntry(), creature->GetPositionX(), creature->GetPositionY(),
             creature->GetPositionZ());
         staleCombatNoVictimSince.erase(creature->GetGUID());
         if (creature->IsAIEnabled() && creature->AI())
