@@ -110,15 +110,16 @@ bool BuyAction::Execute(Event& event)
             bool const poolGearBuyer = !isAltBot && !ai->HasActivePlayerMaster() && !ai->HasRealPlayerMaster() &&
                 sRandomBotFacade.IsRandomBot(bot) && !TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetGUID());
             bool boughtGear = false;
-            auto weakGearSlot = [&bot](uint8 slot)
+            Player* const gearBot = bot;
+            auto weakGearSlot = [gearBot](uint8 slot)
             {
                 if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
                     return false;
-                Item* worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+                Item* worn = gearBot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
                 ItemTemplate const* wornProto = worn ? worn->GetTemplate() : nullptr;
                 return ai::VendorGearSlotWantsUpgrade(wornProto != nullptr,
                     wornProto ? wornProto->GetQuality() : 0,
-                    wornProto ? wornProto->GetBaseItemLevel() : 0, bot->GetLevel());
+                    wornProto ? wornProto->GetBaseItemLevel() : 0, gearBot->GetLevel());
             };
 
             for (auto& tItem : m_items_sorted)
