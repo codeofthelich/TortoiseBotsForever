@@ -1346,6 +1346,22 @@ TravelTarget::TravelTarget(PlayerbotAI* ai) : AiObject(ai)
     SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
 }
 
+// #1295: a temporary destination (a `.tb travel` point) is never deleted, only retired here for good. Its pointer is
+// shared: ChooseTravelTargetAction's group copy (a local TravelTarget takes a member's destination and CopyTarget hands it
+// to the bot, then the local's destructor deleted it under both owners), and UnstuckAction's keep path (the reset deleted
+// the destination, then SetTarget put the freed pointer back and deleted it a second time). Each was a use-after-free or
+// a double free of heap memory the bots' AI objects reused: the worldserver crashed in Trigger/Value code within minutes
+// of a `.tb travel` flood. One small object per `.tb travel` order stays allocated instead (a few hundred bytes).
+static void RetireTemporaryDestination(TravelDestination* destination)
+{
+    static std::mutex lock;
+    static std::vector<TravelDestination*> retired;
+    if (!destination)
+        return;
+    std::lock_guard<std::mutex> guard(lock);
+    retired.push_back(destination);
+}
+
 void TravelTarget::SetTarget(TravelDestination* tDestination1, WorldPosition* wPosition1) {
     // Release the old spot before a temporary destination is deleted: ReleaseGrindSpot reads
     // the destination, and reading it after the delete crashed the server (a second .tb travel).
@@ -1354,7 +1370,7 @@ void TravelTarget::SetTarget(TravelDestination* tDestination1, WorldPosition* wP
         sTravelMgr.ReleaseGrindSpot(tDestination);
         sTravelMgr.AcquireGrindSpot(tDestination1);
         if (dynamic_cast<TemporaryTravelDestination*>(tDestination))
-            delete tDestination;
+            RetireTemporaryDestination(tDestination);
     }
 
     wPosition = wPosition1;
@@ -1383,7 +1399,7 @@ TravelTarget::~TravelTarget()
 {
     if (dynamic_cast<TemporaryTravelDestination*>(tDestination))
     {
-        delete tDestination;
+        RetireTemporaryDestination(tDestination);
         tDestination = nullptr;
     }
     // A bot that logs out must not leave its grind spot counted as taken, or the

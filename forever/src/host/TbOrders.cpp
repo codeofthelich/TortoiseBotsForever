@@ -35,6 +35,9 @@
 #include "host/TbOrderQueuePure.h"
 #include "host/TbOrderRingPure.h"
 #include "host/TbOrderOutcomePure.h"
+#include "host/TbOrderFailTextPure.h"   // #1300: the player is told why an order failed
+#include "host/TbAddonChannel.h"
+#include "Chat.h"
 #include "host/TbPullJoinPure.h"
 #include "host/TbTactics.h"
 #include "host/TbTacticsPure.h"
@@ -111,6 +114,7 @@ namespace TortoiseBots
 {
 namespace h3
 {
+void TellOrderFailure(Player* bot, ObjectGuid owner, std::string const& verb, std::string const& result);   // #1300
 namespace
 {
 constexpr uint32 OrderMaxAgeMs = 15000;     // an order the engine could not run within this long (no tick: the bot is teleporting, away) expires
@@ -2783,10 +2787,48 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
             rec->second.result = result;
         if (result != "ok" && result.compare(0, 7, "pending") != 0)
             sLog.outString("TortoiseBots order: %s seq %u (%s) -> %s", bot->GetName().c_str(), order.seq, order.verb.c_str(), result.c_str());
+        if (result.compare(0, 5, "fail:") == 0 && !order.placeMaintenance && !order.fromRun && !staleHoldWalk)
+            TellOrderFailure(bot, order.owner, order.verb, result);
         if (droppedInterrupt)
             sLog.outString("TortoiseBots order: %s seq %u (interrupt) -> %s", bot->GetName().c_str(), droppedInterrupt,
                 luabots::DroppedInterruptResult(order.verb == "interrupt").c_str());
     }
+}
+
+// #1300: the player who gave an order that failed is told why, once per bot+verb+code every 8 s: a line in chat and
+// TBM:ORDER_FAIL for the addon. Only the player's own orders (not the run's, not a walk-back or release the host places).
+void TellOrderFailure(Player* bot, ObjectGuid owner, std::string const& verb, std::string const& result)
+{
+    if (!bot || owner.IsEmpty() || owner == bot->GetGUID())
+        return;
+    Player* const player = ObjectAccessor::FindPlayer(owner);
+    if (!player || !player->IsInWorld() || !player->GetSession())
+        return;
+    std::string const code = orderfail::CodeOf(result);
+    if (code.empty() || code == "cancelled")
+        return;
+    static std::map<std::string, uint32> lastTold;
+    uint32 const now = NowMs();
+    std::string const key = std::to_string(bot->GetGUID().GetCounter()) + "|" + verb + "|" + code;
+    auto const it = lastTold.find(key);
+    if (!orderfail::ShouldTell(it != lastTold.end(), it != lastTold.end() ? it->second : 0, now))
+        return;
+    if (lastTold.size() > 4096)
+        lastTold.clear();
+    lastTold[key] = now;
+    std::string blocker;
+    if (code == "rest-in-combat")
+        for (auto const& [guid, ref] : bot->GetCombatManager().GetPvECombatRefs())
+            if (Unit* other = ref ? ref->GetOther(bot) : nullptr; other && other->IsAlive())
+            {
+                blocker = other->GetName();
+                if (!other->GetVictim())
+                    blocker += " (it attacks nobody)";
+                break;
+            }
+    std::string const text = orderfail::Sentence(bot->GetName(), verb, code, orderfail::DetailOf(result), blocker);
+    addon::Send(player, orderfail::AddonLine(bot->GetName(), verb, code, text));
+    ChatHandler(player->GetSession()).SendSysMessage(text);
 }
 
 bool IsCommandedBot(Player* bot)

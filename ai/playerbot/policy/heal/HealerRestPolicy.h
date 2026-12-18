@@ -81,4 +81,21 @@ namespace ai
             return true;
         return state.canDrinkNow;
     }
+
+    // #1296 safety net: with no real fight (no live attacker has a party member or pet as its victim) a healer that
+    // is nearly dry stops its light and medium heals until it has mana again, drink or no drink, combat flag or not.
+    // A mob nobody fights kept the party flagged in combat, the drink was refused, and the priest cast rank-1 Lesser
+    // Heal on every spirit tick: each cast restarted the five-second rule, so it stayed near 0 % for minutes.
+    // Critical and low health rows are not gated (they never call this), and a real fight lifts the hold at once.
+    inline constexpr std::uint8_t HealerDryManaPct = 30;     // the hold starts below this
+    inline constexpr std::uint8_t HealerDryResumePct = 50;   // ... and lasts until this
+    // The new hold state; `holding` is the previous one.
+    inline bool HealerDryHold(bool realFight, std::uint8_t manaPct, bool holding)
+    {
+        if (realFight)
+            return false;
+        if (manaPct < HealerDryManaPct)
+            return true;
+        return holding && manaPct < HealerDryResumePct;
+    }
 }

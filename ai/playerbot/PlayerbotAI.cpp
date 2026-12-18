@@ -1,3 +1,4 @@
+#include "playerbot/policy/combat/StaleCombatMobPolicy.h"
 #include "playerbot/strategy/actions/ViscidusActions.h"
 #include "playerbot/CastCancelLog.h"
 #include <vector>
@@ -484,6 +485,61 @@ bool PlayerbotAI::HasSeatedMeal(bool drink) const
     return false;
 }
 
+// #1296 point 9: a creature in combat with the bot that has had no victim for 10 s (a water mob that cannot reach anybody)
+// is sent home, so the party's combat flag drops and it can rest (StaleCombatMobPolicy.h).
+void PlayerbotAI::UpdateStaleCombatMobs(uint32 elapsed)
+{
+    if (staleCombatCheckMs > elapsed)
+    {
+        staleCombatCheckMs -= elapsed;
+        return;
+    }
+    staleCombatCheckMs = ai::kStaleCombatCheckMs;
+    if (!bot->IsInWorld() || !bot->IsAlive() || !bot->IsInCombat())
+    {
+        staleCombatNoVictimSince.clear();
+        return;
+    }
+    uint32 const now = WorldTimer::getMSTime();
+    std::vector<Creature*> stale;
+    std::unordered_map<ObjectGuid, uint32> seen;
+    for (auto const& [guid, ref] : bot->GetCombatManager().GetPvECombatRefs())
+    {
+        Unit* other = ref ? ref->GetOther(bot) : nullptr;
+        Creature* creature = other ? other->ToCreature() : nullptr;
+        if (!creature || !creature->IsInWorld())
+            continue;
+        ai::StaleCombatMobFacts f;
+        f.alive = creature->IsAlive();
+        f.inCombat = creature->IsInCombat();
+        f.hasVictim = creature->GetVictim() != nullptr;
+        f.crowdControlled = creature->HasUnitState(UNIT_STATE_CONFUSED | UNIT_STATE_FLEEING | UNIT_STATE_STUNNED) ||
+            creature->HasBreakableByDamageCrowdControlAura();
+        f.boss = creature->IsDungeonBoss() || creature->isWorldBoss();
+        f.immuneToPc = creature->HasUnitFlag(UNIT_FLAG_IMMUNE_TO_PC) || creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE) ||
+            creature->HasUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
+        f.evading = creature->IsInEvadeMode();
+        if (!ai::StaleCombatMobCandidate(f))
+            continue;
+        auto const it = staleCombatNoVictimSince.find(creature->GetGUID());
+        uint32 const since = it != staleCombatNoVictimSince.end() ? it->second : now;
+        seen[creature->GetGUID()] = since;
+        f.msWithoutVictim = WorldTimer::getMSTimeDiff(since, now);
+        if (ai::StaleCombatMobEvades(f))
+            stale.push_back(creature);
+    }
+    staleCombatNoVictimSince.swap(seen);
+    for (Creature* creature : stale)
+    {
+        sLog.outString("[1296] stale-combat-evade bot=%s mob=%s entry=%u pos=%.1f,%.1f,%.1f", bot->GetName().c_str(),
+            creature->GetName().c_str(), creature->GetEntry(), creature->GetPositionX(), creature->GetPositionY(),
+            creature->GetPositionZ());
+        staleCombatNoVictimSince.erase(creature->GetGUID());
+        if (creature->IsAIEnabled() && creature->AI())
+            creature->AI()->EnterEvadeMode(EvadeReason::NoHostiles);
+    }
+}
+
 void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 {
     // The fight scan's one-slot cache lives for this update only: an explicit command runs outside it, on the same
@@ -592,6 +648,22 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         aiInternalUpdateDelay = 0;
         isWaiting = false;
     }
+
+    // #1296: a channel that ends early (Drain Soul on a mob that died, a broken Mind Flay) left the AI asleep for the
+    // channel's full duration: a warlock stood idle 15 s. The sleep ends once nothing is cast or channelled any more.
+    if (channelWaitSpellId)
+    {
+        if (!aiInternalUpdateDelay)
+            channelWaitSpellId = 0;
+        else if (!bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) && !bot->IsNonMeleeSpellCast(false, false, true))
+        {
+            channelWaitSpellId = 0;
+            if (aiInternalUpdateDelay > sPlayerbotAIConfig.reactDelay)
+                aiInternalUpdateDelay = sPlayerbotAIConfig.reactDelay;
+        }
+    }
+
+    UpdateStaleCombatMobs(elapsed);
 
     // cancel logout in combat
     if (bot->GetSession()->isLogingOut())
