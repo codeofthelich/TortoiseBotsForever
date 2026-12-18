@@ -1642,13 +1642,10 @@ bool NamedPurposeNeeded(PlayerbotAI* ai, Player* bot, std::string const& qualifi
         if (!freeBot || realPlayerMaster)
             return false;
 
-        // The capital's business is the auction house: stock worth listing, or the organic shopping trip. The seller
-        // leg has no phase gate of its own; the buyer leg does (AhBuyerTripNeeded) and the city errand shares the
-        // first 20 minutes of the hour, as on the Turtle side.
+        // The capital's business is the auction house: gear to sell or empty/white slots and gold to spend. The city
+        // errand shares the first 20 minutes of the hour, as on the Turtle side.
         uint32_t const rpgPhase = ai->GetFixedBotNumber(BotTypeNumber::RPG_PHASE_NUMBER, ai::kBuyerTripPhaseMax, 1);
-        bool const auctionBusiness = tbhost::ah::IsWorldAuctionEnabled() &&
-            (tbhost::errands::AhSellableItemCount(bot) > 0 ||
-             (ai::BuyerTripPhaseOpen(rpgPhase) && ai::AhBuyerTripNeeded(ai)));
+        bool const auctionBusiness = tbhost::ah::IsWorldAuctionEnabled() && ai::AhBuyerTripNeeded(ai);
 
         return ai::travel_errand::CityTripAllowed(bot->GetLevel(), autonomousAlt,
             ai::WorldPosition(bot).isOverworld(), ManualBool(context, "is travel refresh"), auctionBusiness, rpgPhase);

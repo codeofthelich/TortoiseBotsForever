@@ -6,6 +6,7 @@
 #include "ObjectAccessor.h"
 #include "playerbot/policy/combat/CcAreaGuardPolicy.h"
 #include "playerbot/policy/combat/IgnoreMobPolicy.h"
+#include "playerbot/policy/combat/AutoCcPolicy.h"
 #include "CcMarkHoldPolicy.h"
 #include "PeriodicDamageAura.h"
 
@@ -570,6 +571,14 @@ bool FindNonCcTargetStrategy::IsCcBotReadyFor(PlayerbotAI* memberAi, Player* pla
             continue;
         SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
         if (!info || (info->TargetCreatureType && !(info->TargetCreatureType & unit->GetCreatureTypeMask())))
+            continue;
+        // Never hold a mark for a CC the creature type rules reject
+        // (Hibernate on a humanoid, ...): the failed cast must not block DPS.
+        ai::autocc::Spell const ccSpell = ai::autocc::SpellFromName(spellName);
+        if (!ai::autocc::SpellFitsCreature(ccSpell, unit->GetCreatureType()))
+            continue;
+        std::uint32_t const kind = ai::autocc::SpellPermissionKind(ccSpell);
+        if (kind != 0 && (memberAi->GetCcDeniedMask() & kind) != 0)
             continue;
         return true;
     }

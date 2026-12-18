@@ -1,10 +1,12 @@
-// Buyer half of the automatic auction-house market: on a passed AiPlayerbot.AhMarketChanceBuy roll, a free bot
-// already standing at a faction auctioneer pages the house, asks its own item-usage value about the affordable
-// weapon/armour candidates and buys a real upgrade through the existing `ah bid` action. It never teleports, walks
-// or creates an item; own and same-account listings are skipped.
+// Buyer half of the automatic auction-house market: on a passed AiPlayerbot.AhMarketChanceBuy roll, free bots
+// already standing at a faction auctioneer page the house, filter every item of the page cheaply, ask their own
+// item-usage value about the affordable in-band weapon/armour candidates and buy a real upgrade through the existing
+// `ah bid` action. It never teleports, walks or creates an item; own and same-account listings are skipped. A bought
+// upgrade is equipped at once (the bid action runs `equip upgrades`) and logged with its slot and item-level change.
 #include "host/TbCoreGlue.h"
 #include "host/TbHostAhMarketBuy.h"
 #include "host/TbHostAhMarketBuyPure.h"
+#include "host/TbHostAhMarketPure.h"
 
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
@@ -15,6 +17,8 @@
 #include "host/TbHostGuildOrderEnchant.h"
 #include "host/TbHostGuildOrders.h"
 #include "host/TbHostProfession.h"
+#include "host/TbItemTemplateHelpers.h"
+#include "host/gear/TbGearSourceTier.h"
 
 #include "slice/SliceLog.h"
 
@@ -33,6 +37,7 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
+#include "runtime/GearEffectiveLevelPolicy.h"
 #include "runtime/PlayerbotAIStorage.h"
 
 #include <algorithm>
@@ -69,6 +74,12 @@ struct PageItem
     std::uint64_t cheapest = 0;
 };
 
+struct BuyerCandidate
+{
+    Player* bot = nullptr;
+    Creature* auctioneer = nullptr;
+};
+
 bool BusyElsewhere(Player* bot)
 {
     return errands::HasActiveErrand(bot) || prof::HasActiveErrand(bot) ||
@@ -102,10 +113,9 @@ bool IsBuyerCandidate(Player* bot, Creature*& auctioneer)
     return AtFactionAuctioneer(bot, auctioneer);
 }
 
-bool FindBuyer(Player*& buyer, Creature*& auctioneer)
+std::vector<BuyerCandidate> FindBuyers()
 {
-    std::vector<Player*> candidates;
-    std::vector<Creature*> houses;
+    std::vector<BuyerCandidate> candidates;
     for (ObjectGuid const& guid : TortoiseBots::BotMgr::Instance().BotGuids())
     {
         Player* bot = TortoiseBots::BotMgr::Instance().FindBot(guid);
@@ -114,17 +124,9 @@ bool FindBuyer(Player*& buyer, Creature*& auctioneer)
         Creature* house = nullptr;
         if (!IsBuyerCandidate(bot, house))
             continue;
-        candidates.push_back(bot);
-        houses.push_back(house);
+        candidates.push_back({ bot, house });
     }
-    if (candidates.empty())
-        return false;
-
-    std::uint32_t const start = Cycle().nextBuyer % static_cast<std::uint32_t>(candidates.size());
-    Cycle().nextBuyer = (start + 1) % static_cast<std::uint32_t>(candidates.size());
-    buyer = candidates[start];
-    auctioneer = houses[start];
-    return true;
+    return candidates;
 }
 
 // One cheapest non-own single-item price per item id, in the page's order (buckets are ordered by item id).
@@ -157,31 +159,46 @@ bool IsUpgradeFor(Player* buyer, std::uint32_t itemId)
     return value && value->Get() == ai::ItemUsage::ITEM_USAGE_EQUIP;
 }
 
-} // namespace
-
-void RunBuyStep()
+bool CanUseNow(Player* buyer, ItemTemplate const* proto, std::uint32_t& effectiveRequiredLevel)
 {
-    if (!sPlayerbotAIConfig.ahMarketBuyer)
-        return;
+    effectiveRequiredLevel = TortoiseBots::GearEffectiveRequiredLevel(tbhost::GetItemRequiredLevel(proto),
+        proto->GetBaseItemLevel());
+    if (effectiveRequiredLevel > buyer->GetLevel())
+        return false;
+    if (buyer->CanUseItem(proto) != EQUIP_ERR_OK)
+        return false;
+    std::uint32_t const skill = proto->GetSkill();
+    if (skill != 0 && buyer->GetSkillValue(skill) == 0)
+        return false;
+    return true;
+}
 
-    std::uint32_t const chance = std::min<std::uint32_t>(sPlayerbotAIConfig.ahMarketChanceBuy, 100);
-    std::uint32_t const roll = urand(0, 99);
-    if (!BuyChancePasses(chance, roll))
-    {
-        LogInfo(std::string("[W8] ah-market-buy chance=") + std::to_string(roll) + "/" +
-            std::to_string(chance) + " result=skipped");
-        return;
-    }
+BuyCandidateInput MakeOfferInput(Player* buyer, ItemTemplate const* proto, std::uint64_t price)
+{
+    BuyCandidateInput in;
+    in.itemClass = proto->GetClass();
+    in.inventoryType = static_cast<std::uint32_t>(proto->GetInventoryType());
+    in.quality = proto->GetQuality();
+    in.itemLevel = proto->GetBaseItemLevel();
+    in.botLevel = buyer->GetLevel();
+    in.canUse = CanUseNow(buyer, proto, in.requiredLevel);
+    in.hasNonOwnListing = true;
+    in.unitPrice = price;
+    in.maxUnitPrice = ai::AhComputeMaxUnitPrice(ah::UnitValue(proto), proto->GetBuyPrice(), proto->GetSellPrice());
+    in.maxSpendPerBot = sPlayerbotAIConfig.ahMarketMaxSpendPerBot;
+    in.botMoney = buyer->GetMoney();
+    in.maxSpendPercentOfGold = sPlayerbotAIConfig.ahMarketMaxSpendPercent;
+    in.maxItemLevelAboveLevel = sPlayerbotAIConfig.ahMarketBuyMaxItemLevelAboveLevel;
+    in.globalMaxItemLevel = sPlayerbotAIConfig.randomGearMaxLevel;
+    in.isPvp = TortoiseBots::gear::GearItemIsPvp(proto->GetId());
+    in.isRaid = TortoiseBots::gear::GearItemIsRaid(proto->GetId());
+    in.coreUpgrade = false;
+    return in;
+}
 
-    Player* buyer = nullptr;
-    Creature* auctioneer = nullptr;
-    if (!FindBuyer(buyer, auctioneer))
-    {
-        LogInfo(std::string("[W8] ah-market-buy chance=") + std::to_string(roll) + "/" +
-            std::to_string(chance) + " buyer=none page=0 scanned=0 bought=0");
-        return;
-    }
-
+void BuyFor(Player* buyer, Creature* auctioneer, std::uint32_t maxOperations, std::uint64_t budgetUs,
+    std::uint32_t chance, std::uint32_t roll)
+{
     std::uint32_t const houseId = ah::FactionHouseId(auctioneer);
     std::uint32_t const offset = Cycle().pages.Offset(houseId);
     std::uint32_t totalBuckets = 0;
@@ -189,47 +206,55 @@ void RunBuyStep()
     Cycle().pages.Advance(houseId, offset, page.empty(), totalBuckets);
     std::vector<PageItem> const items = GroupPage(page);
 
-    std::uint32_t const maxOperations = std::clamp<std::uint32_t>(sPlayerbotAIConfig.ahMarketMaxOperations, 1, 256);
-    std::uint64_t const budgetUs = std::clamp<std::uint32_t>(sPlayerbotAIConfig.ahMarketBudgetUs, 100, 20000);
     auto const started = std::chrono::steady_clock::now();
-
     std::uint32_t scanned = 0;
+    std::uint32_t probed = 0;
     std::uint32_t bought = 0;
     std::uint64_t spent = 0;
 
     for (PageItem const& item : items)
     {
-        if (scanned >= maxOperations || scanned >= kBuyCandidatesPerPage)
+        ++scanned;
+        if (probed >= maxOperations || probed >= kBuyCandidatesPerPage)
             break;
-        if (scanned > 0)
+
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item.itemId);
+        if (!proto || !tbhost::IsItemTemplateUsable(proto))
+            continue;
+
+        BuyCandidateInput in = MakeOfferInput(buyer, proto, item.cheapest);
+        if (!IsBuyOfferEligible(in))
+            continue;
+
+        if (probed > 0)
         {
             auto const elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - started).count();
             if (elapsedUs >= static_cast<std::int64_t>(budgetUs))
                 break;
         }
-        ++scanned;
+        ++probed;
 
-        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item.itemId);
-        if (!proto)
+        if (!IsUpgradeFor(buyer, item.itemId))
             continue;
 
-        BuyCandidateInput in;
-        in.itemClass = proto->GetClass();
-        in.inventoryType = static_cast<std::uint32_t>(proto->GetInventoryType());
-        in.quality = proto->GetQuality();
-        in.requiredLevel = static_cast<std::uint32_t>(std::max<std::int32_t>(0, proto->GetBaseRequiredLevel()));
-        in.botLevel = buyer->GetLevel();
-        in.canUse = buyer->CanUseItem(proto) == EQUIP_ERR_OK;
-        in.hasNonOwnListing = true;
-        in.unitPrice = item.cheapest;
-        in.maxUnitPrice = ai::AhComputeMaxUnitPrice(ah::UnitValue(proto), proto->GetBuyPrice(), proto->GetSellPrice());
-        in.maxSpendPerBot = sPlayerbotAIConfig.ahMarketMaxSpendPerBot;
+        PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(buyer);
+        if (!pai)
+            continue;
+        uint8 slot = ai::ItemUsageValue::GetPreferredEquipSlot(buyer, nullptr, proto, pai);
+        if (slot == NULL_SLOT || slot >= EQUIPMENT_SLOT_END)
+            continue;
+        Item* oldItem = buyer->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (oldItem && oldItem->GetTemplate())
+        {
+            in.hasEquipped = true;
+            in.equippedItemLevel = oldItem->GetTemplate()->GetBaseItemLevel();
+            in.equippedQuality = oldItem->GetTemplate()->GetQuality();
+        }
+        in.coreUpgrade = true;
         if (!IsBuyCandidate(in))
             continue;
         if (buyer->GetMoney() < item.cheapest)
-            continue;
-        if (!IsUpgradeFor(buyer, item.itemId))
             continue;
 
         std::uint64_t const moneyBefore = buyer->GetMoney();
@@ -240,13 +265,57 @@ void RunBuyStep()
         ++bought;
         if (moneyBefore > buyer->GetMoney())
             spent += moneyBefore - buyer->GetMoney();
+        std::uint32_t const oldIlvl = in.hasEquipped ? in.equippedItemLevel : 0;
+        LogInfo(std::string("[W8] ah-market-buy bot=") + buyer->GetName() + " item=" +
+            std::to_string(item.itemId) + " price=" + std::to_string(item.cheapest) +
+            " slot=" + std::to_string(slot) + " old_ilvl=" + std::to_string(oldIlvl) +
+            "->" + std::to_string(in.itemLevel));
         break;
     }
 
     LogInfo(std::string("[W8] ah-market-buy bot=") + buyer->GetName() + " chance=" + std::to_string(roll) +
         "/" + std::to_string(chance) + " page=" + std::to_string(offset) +
         " items=" + std::to_string(items.size()) + " scanned=" + std::to_string(scanned) +
-        " bought=" + std::to_string(bought) + " spent=" + std::to_string(spent));
+        " probed=" + std::to_string(probed) + " bought=" + std::to_string(bought) +
+        " spent=" + std::to_string(spent));
+}
+
+} // namespace
+
+void RunBuyStep()
+{
+    if (!sPlayerbotAIConfig.ahMarketBuyer)
+        return;
+
+    std::vector<BuyerCandidate> const candidates = FindBuyers();
+    if (candidates.empty())
+    {
+        LogInfo("[W8] ah-market-buy buyer=none page=0 scanned=0 bought=0");
+        return;
+    }
+
+    std::uint32_t const chance = std::min<std::uint32_t>(sPlayerbotAIConfig.ahMarketChanceBuy, 100);
+    std::uint32_t const batch = ClampBatchSize(sPlayerbotAIConfig.ahMarketBatchSize);
+    std::uint32_t const maxOperations = std::clamp<std::uint32_t>(sPlayerbotAIConfig.ahMarketMaxOperations, 1, 256);
+    std::uint64_t const budgetUs = std::clamp<std::uint32_t>(sPlayerbotAIConfig.ahMarketBudgetUs, 100, 20000);
+
+    std::uint32_t const size = static_cast<std::uint32_t>(candidates.size());
+    std::uint32_t const start = Cycle().nextBuyer % size;
+    std::uint32_t const consider = std::min(batch, size);
+    Cycle().nextBuyer = (start + consider) % size;
+
+    for (std::uint32_t i = 0; i < consider; ++i)
+    {
+        BuyerCandidate const& candidate = candidates[(start + i) % size];
+        std::uint32_t const roll = urand(0, 99);
+        if (!BuyChancePasses(chance, roll))
+        {
+            LogInfo(std::string("[W8] ah-market-buy bot=") + candidate.bot->GetName() + " chance=" +
+                std::to_string(roll) + "/" + std::to_string(chance) + " result=skipped");
+            continue;
+        }
+        BuyFor(candidate.bot, candidate.auctioneer, maxOperations, budgetUs, chance, roll);
+    }
 }
 
 } // namespace ah_market

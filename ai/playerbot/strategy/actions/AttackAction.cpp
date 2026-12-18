@@ -438,21 +438,79 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
         // is still to come, or the first swing breaks the stealth before the
         // Pounce/Ravage rows get a tick. The idle "melee" action re-arms the
         // swing once the opener has spent the aura.
+        const bool stealthedStrategy = ai->HasStrategy("stealthed", BotState::BOT_STATE_COMBAT);
         StealthOpenerFacts openerFacts;
-        openerFacts.hasStealthKit = bot->GetClass() == CLASS_DRUID &&
-            ai->HasStrategy("stealth dps feral pve", BotState::BOT_STATE_COMBAT);
-        if (openerFacts.hasStealthKit)
+        if (bot->GetClass() == CLASS_DRUID)
         {
-            openerFacts.hasProwlSpell = ai->HasSpell("prowl");
-            openerFacts.spellReady = sServerFacade.IsSpellReady(bot, 5215);
-            openerFacts.hasAura = ai->HasAura("prowl", bot);
-            openerFacts.inCombat = sServerFacade.IsInCombat(bot);
-            openerFacts.hasFightTarget = target != nullptr;
-            // The same WSG-flag refusal CastProwlAction applies: holding the swing for a prowl the
-            // action will not cast would leave a flag carrier unable to defend itself.
-            openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
+            openerFacts.hasStealthKit = stealthedStrategy ||
+                ai->HasStrategy("stealth dps feral pve", BotState::BOT_STATE_COMBAT);
+            if (openerFacts.hasStealthKit)
+            {
+                openerFacts.knowsOpener = KnowsStealthOpener(StealthOpenerClass::Druid,
+                    [this](char const* spell) { return ai->HasSpell(spell); });
+                openerFacts.hasProwlSpell = ai->HasSpell("prowl");
+                openerFacts.spellReady = sServerFacade.IsSpellReady(bot, 5215);
+                openerFacts.hasAura = ai->HasAura("prowl", bot) || stealthedStrategy;
+                openerFacts.inCombat = sServerFacade.IsInCombat(bot);
+                openerFacts.hasFightTarget = target != nullptr;
+                // The same WSG-flag refusal CastProwlAction applies: holding the swing for a prowl the
+                // action will not cast would leave a flag carrier unable to defend itself.
+                openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
+            }
         }
+        else if (bot->GetClass() == CLASS_ROGUE)
+        {
+            openerFacts.hasStealthKit = stealthedStrategy || ai->HasStrategy("stealth", BotState::BOT_STATE_COMBAT);
+            if (openerFacts.hasStealthKit)
+            {
+                openerFacts.knowsOpener = KnowsStealthOpener(StealthOpenerClass::Rogue,
+                    [this](char const* spell) { return ai->HasSpell(spell); });
+                openerFacts.hasProwlSpell = ai->HasSpell("stealth");
+                openerFacts.spellReady = sServerFacade.IsSpellReady(bot, 1784);
+                openerFacts.hasAura = ai->HasAura("stealth", bot) || stealthedStrategy;
+                openerFacts.inCombat = sServerFacade.IsInCombat(bot);
+                openerFacts.hasFightTarget = target != nullptr;
+                openerFacts.prowlBlocked = ai->HasAura(23333, bot) || ai->HasAura(23335, bot);
+            }
+        }
+
+        const uint32_t nowMs = WorldTimer::getMSTime();
+        if (!target)
+        {
+            stealthHoldTarget.Clear();
+            stealthHoldSinceMs = 0;
+        }
+        else if (stealthHoldTarget != target->GetGUID())
+        {
+            stealthHoldTarget = target->GetGUID();
+            stealthHoldSinceMs = 0;
+        }
+
+        const bool holdWanted = StealthHoldWanted(openerFacts);
+        if (!holdWanted)
+        {
+            stealthHoldSinceMs = 0;
+            stealthHoldTarget.Clear();
+        }
+        else if (!stealthHoldSinceMs)
+        {
+            stealthHoldSinceMs = nowMs ? nowMs : 1;
+        }
+        openerFacts.holdElapsedMs = stealthHoldSinceMs ? nowMs - stealthHoldSinceMs : 0;
+
         const bool stealthOpenerPending = HoldsSwingForStealth(openerFacts);
+        const bool stealthHoldActive = KeepsStealthHold(openerFacts);
+        if (stealthedStrategy && !stealthHoldActive)
+        {
+            // No known opener, or the hold timed out: leave stealth and let the
+            // normal rotation and swing take over.
+            ai->ChangeStrategy("-stealthed", BotState::BOT_STATE_COMBAT);
+            ai->ChangeStrategy("-stealthed", BotState::BOT_STATE_NON_COMBAT);
+            if (bot->GetClass() == CLASS_DRUID && ai->HasAura("prowl", bot))
+                ai->RemoveAura("prowl");
+            else if (bot->GetClass() == CLASS_ROGUE && ai->HasAura("stealth", bot))
+                ai->RemoveAura("stealth");
+        }
 
         if (ai->CanMove(true) && !sServerFacade.isInFront(bot, target, sPlayerbotAIConfig.sightDistance, CAST_ANGLE_IN_FRONT))
         {
@@ -463,7 +521,7 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
 
         // Don't attack target if it is waiting for attack, in stealth, or
         // still has its stealth opener to land.
-        if (!ai->HasStrategy("stealthed", BotState::BOT_STATE_COMBAT) && !isWaitingForAttack && !stealthOpenerPending)
+        if (!stealthHoldActive && !isWaitingForAttack && !stealthOpenerPending)
         {
             ai->PlayAttackEmote(1);
             // The second argument arms the auto-attack state (UNIT_STATE_MELEE_ATTACKING),

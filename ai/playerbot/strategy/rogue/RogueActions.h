@@ -9,6 +9,7 @@
 #include "playerbot/strategy/actions/UseItemAction.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "playerbot/strategy/values/CcMarkHoldPolicy.h"
+#include "playerbot/policy/combat/StealthOpenerPolicy.h"
 #include "../generic/ClassChoicePolicy.h"
 
 namespace ai
@@ -40,6 +41,14 @@ namespace ai
         virtual bool isUseful()
         {
             if (ai->HasAura("stealth", bot))
+            {
+                return false;
+            }
+
+            // Stealth is for an opener: a rogue without Ambush, Garrote or
+            // Cheap Shot cannot open from stealth and fights in the open.
+            if (!KnowsStealthOpener(StealthOpenerClass::Rogue,
+                    [this](char const* spell) { return ai->HasSpell(spell); }))
             {
                 return false;
             }
