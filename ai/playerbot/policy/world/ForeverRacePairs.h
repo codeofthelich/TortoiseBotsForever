@@ -106,6 +106,12 @@ inline constexpr ForeverRacePair kForeverRacePairs[] = {
 
 inline constexpr std::size_t kForeverRacePairCount = sizeof(kForeverRacePairs) / sizeof(kForeverRacePairs[0]);
 
+// Every race the table uses, in the client's race id order (1-8 then the two Skyborne races).
+inline constexpr std::uint8_t kForeverRaces[] = {
+    RaceHuman, RaceOrc, RaceDwarf, RaceNightElf, RaceUndead, RaceTauren, RaceGnome, RaceTroll,
+    RaceSkyborneAlliance, RaceSkyborneHorde };
+inline constexpr std::size_t kForeverRaceCount = sizeof(kForeverRaces) / sizeof(kForeverRaces[0]);
+
 // The classes Forever offers for a race, as a bit mask of `1 << class id` (0 = no pair / unknown race).
 inline constexpr std::uint16_t ForeverClassMask(std::uint8_t race)
 {
