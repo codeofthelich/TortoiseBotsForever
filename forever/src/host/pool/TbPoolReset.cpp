@@ -1172,7 +1172,19 @@ PairsFixReport FixPairs(bool dryRun)
         std::uint32_t const pairKey = (std::uint32_t(row.race) << 8) | row.klass;
         ++badByPair[pairKey];
         bool skipFailed = false;
-        std::string const skip = PairsFixSkipReason(character.accountId, character.guid, skipFailed);
+        std::string skip = PairsFixSkipReason(character.accountId, character.guid, skipFailed);
+        if (!skipFailed && skip.empty())
+        {
+            // The core's deletion leaves `auctionhouse` rows behind, so a bot with a live listing waits for a
+            // later run (listings expire); the others are repaired now instead of the whole run stopping.
+            std::uint64_t listings = 0;
+            bool answered = false;
+            if (!OwnsAuctions(character.guid, listings, answered) || !answered)
+                return fail(Trinity::StringFormat("pool character {} ({}): the auction query failed: nothing was changed",
+                    character.name, character.guid));
+            if (listings)
+                skip = Trinity::StringFormat("owns {} live auction listing(s); run the fix again after they end", listings);
+        }
         if (skipFailed)
             return fail(Trinity::StringFormat("pool character {} ({}): {}: nothing was changed", character.name, character.guid, skip));
         if (!skip.empty())
