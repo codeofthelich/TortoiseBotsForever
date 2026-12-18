@@ -327,6 +327,143 @@ class DocsListsTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn("bosses override", result.stdout)
 
+    def test_all_plan_rows_in_one_definition_file_are_read(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            sql = root / "forever/sql/world/2026_01_01_01_tortoisebots_plan_ref_plan.sql"
+            sql.write_text(
+                "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
+                "('ref_plan', 1000, 'plan v1, mapped'),\n"
+                "('other_plan', 1002, 'plan v1, mapped');\n"
+                "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
+                "('ref_plan', 0, 0, 'boss', 200, '', 'boss'),\n"
+                "('other_plan', 0, 0, 'boss', 201, '', 'boss');\n",
+                encoding="utf-8")
+            (root / "forever/data/plans/reference/other_plan.json").write_text(json.dumps({
+                "plan": "other_plan",
+                "name": "Other Instance",
+                "group": "dungeon",
+                "order": 3,
+                "map": 1002,
+            }, indent=2) + "\n", encoding="utf-8")
+            names = root / "data/boss/names.json"
+            data = json.loads(names.read_text(encoding="utf-8"))
+            data["creatures"]["201"] = {"name": "Other Boss"}
+            names.write_text(json.dumps(data), encoding="utf-8")
+            result = run_tool(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Other Instance | 1002 | `other_plan` | Other Boss (201) | Mapped (not live-checked) |",
+                          reference)
+
+    def test_unreadable_plan_definition_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_tortoisebots_plan_one_line.sql").write_text(
+                "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES "
+                "('one_line', 1002, 'plan v1, mapped');\n"
+                "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
+                "('one_line', 0, 0, 'boss', 200, '', 'boss');\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("cannot read plan definition", result.stdout)
+
+    def test_rolled_back_plan_metadata_update_is_not_applied(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "START TRANSACTION;\n"
+                "UPDATE `ai_dungeon_plan` SET `comment` = 'plan v1, live-checked' "
+                "WHERE `plan` = 'ref_plan';\n"
+                "ROLLBACK;\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Ref Instance | 1000 | `ref_plan` | Ref Boss (200) | Mapped (not live-checked) |",
+                          reference)
+
+    def test_committed_plan_metadata_update_is_applied(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "START TRANSACTION;\n"
+                "UPDATE `ai_dungeon_plan` SET `comment` = 'plan v1, live-checked' "
+                "WHERE `plan` = 'ref_plan';\n"
+                "COMMIT;\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Ref Instance | 1000 | `ref_plan` | Ref Boss (200) | Live-checked |",
+                          reference)
+
+    def test_plan_metadata_update_in_base_file_is_replayed(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            ref = root / "forever/data/plans/reference/ref_plan.json"
+            data = json.loads(ref.read_text(encoding="utf-8"))
+            data["map"] = 1001
+            ref.write_text(json.dumps(data), encoding="utf-8")
+            sql = root / "forever/sql/world/2026_01_01_01_tortoisebots_plan_ref_plan.sql"
+            sql.write_text(
+                "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `comment`) VALUES\n"
+                "('ref_plan', 1000, 'plan v1, mapped');\n"
+                "UPDATE `ai_dungeon_plan` SET `map` = 1001, `comment` = 'plan v2, draft' "
+                "WHERE `plan` = 'ref_plan';\n"
+                "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `entries`, `comment`) VALUES\n"
+                "('ref_plan', 0, 0, 'boss', 200, '', 'boss');\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Ref Instance | 1001 | `ref_plan` | Ref Boss (200) | Draft (not live-checked) |",
+                          reference)
+
+    def test_metadata_guards_normalize_quoted_numbers(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "UPDATE `ai_dungeon_plan` SET `comment` = 'plan v1, live-checked' "
+                "WHERE `plan` = 'ref_plan' AND `map` = '1000';\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            reference = (root / "docs/play/dungeon-reference.md").read_text(encoding="utf-8")
+            self.assertIn("| Ref Instance | 1000 | `ref_plan` | Ref Boss (200) | Live-checked |",
+                          reference)
+
+    def test_metadata_delete_guard_normalizes_quoted_numbers(self):
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "DELETE FROM `ai_dungeon_plan` WHERE `plan` = 'ref_plan' AND `map` = '1000';\n",
+                encoding="utf-8")
+            result = run_tool(root)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("cannot apply plan row deletion", result.stdout)
+
+    def test_plan_rows_shipped_uses_effective_map_after_metadata_migrations(self):
+        sys.path.insert(0, str(REPO / "forever/tools"))
+        import test_plan_rows_forever as plan_rows
+        with tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:
+            root = Path(name)
+            self.make_fixture(root)
+            (root / "forever/sql/world/2026_01_02_00_plan_metadata.sql").write_text(
+                "UPDATE `ai_dungeon_plan` SET `map` = 1001 WHERE `plan` = 'ref_plan';\n",
+                encoding="utf-8")
+            with mock.patch.object(plan_rows, "ROOT", str(root / "forever")):
+                maps = plan_rows.shipped()
+            self.assertEqual(maps["ref_plan"][1], 1001)
+
     def test_manifest_summary_is_yaml_safe(self):
         for summary in ("The route for pull #7", "`code` summary", "yes", "true"):
             with self.subTest(summary=summary), tempfile.TemporaryDirectory(prefix="tbf-docs-lists-") as name:

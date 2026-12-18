@@ -833,6 +833,54 @@ class MergeDriverTest(unittest.TestCase):
         self.assertIn(" M docs/README.md", status)
         self.assertIn("UU " + GENERATED, status)
 
+    def test_failed_boss_check_preserves_a_save_to_an_unwritten_output(self):
+        self.conflict_generated()
+        (self.root / ".edit-instances-late").write_text("late\n", encoding="utf-8")
+        (self.root / ".fail-boss-check").write_text("fail\n", encoding="utf-8")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("FAILED", regen.stdout)
+        self.assertEqual((self.root / "forever/data/forever-instances.csv").read_text(encoding="utf-8"),
+                         "late instances\n")
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "ours version\n")
+        self.assertTrue(self.pending_path(self.git_dir()).is_file())
+
+    def test_older_guide_rows_written_during_check_are_rejected(self):
+        self.conflict_generated()
+        real_python = shutil.which("python3")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        wrapper = bin_dir / "python3"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "is_gen=0\n"
+            "is_check=0\n"
+            "for a in \"$@\"; do\n"
+            "  [ \"$a\" = \"tools/gen_docs_lists.py\" ] && is_gen=1\n"
+            "  [ \"$a\" = \"--check\" ] && is_check=1\n"
+            "done\n"
+            "\"%s\" \"$@\"\n"
+            "rc=$?\n"
+            "if [ \"$is_gen\" = 1 ] && [ \"$is_check\" = 1 ]; then\n"
+            "  \"%s\" -c 'import pathlib; p=pathlib.Path(\"docs/README.md\"); "
+            "t=p.read_text(); p.write_text(t.replace(\"Generated guide\", \"Old guide\")"
+            ".replace(\"Run Generated\", \"Run Old\"))'\n"
+            "fi\n"
+            "exit $rc\n" % (real_python, real_python), encoding="utf-8")
+        wrapper.chmod(0o755)
+        regen = self.run_script(
+            "regen-after-merge.sh", check=False,
+            env={"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]})
+        self.assertNotEqual(regen.returncode, 0, regen.stdout)
+        self.assertIn("docs/README.md", regen.stdout)
+        self.assertIn("changed while the generators ran", regen.stdout)
+        status = self.git("status", "--short")
+        self.assertIn("UU " + GENERATED, status)
+        self.assertNotIn("M  docs/README.md", status)
+        readme = (self.root / "docs/README.md").read_text(encoding="utf-8")
+        self.assertIn("Old guide", readme)
+        self.assertNotIn("Generated guide", readme)
+
     def test_late_edit_to_validated_output_is_rejected_and_preserved(self):
         core, pin = self.make_core()
         (self.root / "forever/PINNED_CORE").write_text(pin + "\n", encoding="utf-8")

@@ -43,7 +43,6 @@ is_generated() {
 touched=0
 live=""
 clean_paths=""
-keep_paths=""
 mixed="docs/README.md docs/manifest.yaml docs/play/dungeons-and-raids.md docs/play/dungeon-reference.md"
 base_dir=""
 produced_hashes=""
@@ -52,13 +51,6 @@ temp_core_repo=""
 
 is_mixed() {
     case " $mixed " in
-        *" $1 "*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-is_kept() {
-    case " $keep_paths " in
         *" $1 "*) return 0 ;;
         *) return 1 ;;
     esac
@@ -94,30 +86,30 @@ on_exit() {
         fi
     fi
     if [ "$rc" -ne 0 ]; then
-        # A failed generator run may have rewritten outputs: restore the exact copies the guards
-        # accepted (stage 2 for a conflicted file, the index for a cleanly merged one) so a retry is not
-        # blocked by the script's own leftovers and no local edit is lost. Mixed docs restore only their
-        # generated blocks, keeping any authored edit saved during the run.
-        if [ "$touched" = 1 ]; then
-            for path in $mixed; do
-                restore_mixed "$path"
-            done
-            for path in $live; do
-                if is_mixed "$path" || is_kept "$path"; then continue; fi
-                git checkout --ours -- "$path" >/dev/null 2>&1 || git checkout -- "$path" >/dev/null 2>&1 || true
-            done
-            for path in $clean_paths; do
-                if is_mixed "$path" || is_kept "$path"; then continue; fi
-                git checkout -- "$path" >/dev/null 2>&1 || true
-            done
-            # test_run_knobs.py --fix moves citations before the full check runs. Restore the table
-            # only when it still holds what --fix wrote: a save that landed during the run is kept.
-            knob=forever/data/run-knobs-139.tsv
-            if [ -n "${knob_after_fix:-}" ] && [ "$(git hash-object -- "$knob" 2>/dev/null)" = "$knob_after_fix" ]; then
-                git checkout -- "$knob" >/dev/null 2>&1 || true
-            elif [ -n "${knob_after_fix:-}" ]; then
-                echo "tbf-regen: $knob changed during the run; leaving it in place" >&2
-            fi
+        # A failed run restores only outputs it wrote, and only while they still hold the bytes the
+        # generator wrote (captured before validation): a concurrent save to any output or unwritten
+        # file is never discarded. Mixed docs restore only their generated blocks, keeping authored edits.
+        if [ "$touched" = 1 ] && [ -s "$produced_hashes" ]; then
+            while read -r path produced; do
+                [ -n "$path" ] || continue
+                now=$(git hash-object -- "$path" 2>/dev/null || true)
+                if is_mixed "$path"; then
+                    if [ "$now" != "$produced" ]; then
+                        snap="$base_dir/$(printf '%s' "$path" | tr '/' '_')"
+                        base_digest=$(python3 tools/docs_blocks.py --authored-digest "$path" "$snap" 2>/dev/null || echo error)
+                        current_digest=$(python3 tools/docs_blocks.py --authored-digest "$path" "$path" 2>/dev/null || echo error)
+                        if [ "$base_digest" = "$current_digest" ]; then
+                            continue
+                        fi
+                    fi
+                    restore_mixed "$path"
+                elif [ "$now" = "$produced" ]; then
+                    case " $live " in
+                        *" $path "*) git checkout --ours -- "$path" >/dev/null 2>&1 || git checkout -- "$path" >/dev/null 2>&1 || true ;;
+                        *) git checkout -- "$path" >/dev/null 2>&1 || true ;;
+                    esac
+                fi
+            done < "$produced_hashes"
         fi
         echo "tbf-regen: FAILED (exit $rc); fix the error above and run this script again" >&2
     fi
@@ -133,8 +125,16 @@ on_exit() {
 }
 trap on_exit EXIT
 # A signal skips the EXIT trap unless it is trapped; route it through exit so the rollback runs.
-trap 'exit 130' INT
-trap 'exit 143' TERM
+active_outputs=""
+on_signal() {
+    if [ -n "$active_outputs" ]; then
+        record_produced $active_outputs
+        active_outputs=""
+    fi
+    exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 
 # Regenerating from conflict markers is wrong, and the knob table is an input to the config generator.
 unmerged=$(git diff --name-only --diff-filter=U)
@@ -278,6 +278,21 @@ run() {
     "$@"
 }
 
+generate() {
+    outputs=$1
+    shift
+    active_outputs="$outputs"
+    if run "$@"; then
+        record_produced $outputs
+    else
+        rc=$?
+        record_produced $outputs
+        active_outputs=""
+        exit "$rc"
+    fi
+    active_outputs=""
+}
+
 base_dir=$(mktemp -d "${TMPDIR:-/tmp}/tbf-regen-base-XXXXXX")
 produced_hashes=$(mktemp "${TMPDIR:-/tmp}/tbf-regen-produced-XXXXXX")
 for path in $mixed; do
@@ -290,20 +305,16 @@ touched=1
 # Generate first: test_run_knobs.py --fix runs the conf check when it moved nothing, so a stale
 # aiplayerbot.conf.dist would otherwise stop this script before the config generator ran.
 # aiplayerbot.conf.dist and docs/server/config-keys.md come from PlayerbotAIConfig.cpp (and read the knob table).
-run python3 forever/tools/gen_aiplayerbot_conf.py
+generate "docs/server/config-keys.md forever/conf/aiplayerbot.conf.dist" \
+    python3 forever/tools/gen_aiplayerbot_conf.py
 # runtime/DecisionCaptureFields.gen.h comes from the run-leader policy structs.
-run python3 tools/gen_decision_capture.py
+generate "runtime/DecisionCaptureFields.gen.h" python3 tools/gen_decision_capture.py
 # run-knobs-139.tsv: --fix moves the file:line citations of the run rows; the full test then validates them.
-knob_after_fix=""
-run python3 forever/tools/test_run_knobs.py --fix
-knob_after_fix=$(git hash-object -- forever/data/run-knobs-139.tsv)
+generate "forever/data/run-knobs-139.tsv" python3 forever/tools/test_run_knobs.py --fix
 
 run python3 forever/tools/test_run_knobs.py
-record_produced forever/data/run-knobs-139.tsv
 run python3 forever/tools/gen_aiplayerbot_conf.py --check
-record_produced docs/server/config-keys.md forever/conf/aiplayerbot.conf.dist
 run python3 tools/gen_decision_capture.py --check
-record_produced runtime/DecisionCaptureFields.gen.h
 # The generated config must advertise no key nothing consumes. The loader also reads legacy keys the
 # generator leaves out (docs/server/config-keys.md lists them); those have no config line to mislead
 # anyone, so --conf makes only a shipped key fatal.
@@ -311,18 +322,17 @@ run python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.di
 
 # The shared dungeon lists and reference tables come from the per-dungeon front matter, the reference
 # files under forever/data/plans/reference and the plan SQL.
-run python3 tools/gen_docs_lists.py
+generate "$mixed" python3 tools/gen_docs_lists.py
 run python3 tools/gen_docs_lists.py --check
-record_produced $mixed
 # The boss web tables come from the authored boss CSVs; the raids CSV is a byte copy.
-run python3 tools/boss_data.py build
+generate "tools/observability/web/data/boss_abilities.json tools/observability/web/data/trash_abilities.json" \
+    python3 tools/boss_data.py build
 run python3 tools/boss_data.py check
-record_produced tools/observability/web/data/boss_abilities.json tools/observability/web/data/trash_abilities.json
 if ! cmp -s data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv; then
-    run cp data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv
+    generate "tools/observability/internal/bosstactics/raids.csv" \
+        cp data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv
 fi
 run cmp -s data/boss/raids.csv tools/observability/internal/bosstactics/raids.csv
-record_produced tools/observability/internal/bosstactics/raids.csv
 # The instance tables come from the pinned core when a checkout at that pin is available.
 pin=""
 if [ -f forever/PINNED_CORE ]; then
@@ -359,7 +369,8 @@ if [ -n "$pin" ]; then
     fi
 fi
 if [ -n "$core" ]; then
-    run python3 forever/tools/forever_instances.py --core "$core" \
+    generate "forever/data/forever-instances.csv forever/docs/FOREVER-INSTANCES.md" \
+        python3 forever/tools/forever_instances.py --core "$core" \
         --bosses forever/data/aotc/new-forever-bosses.csv \
         --mmaps-list forever/data/forever-instances/mmaps-7509ecbf.txt \
         --out forever/data/forever-instances.csv \
@@ -369,7 +380,6 @@ if [ -n "$core" ]; then
         --mmaps-list forever/data/forever-instances/mmaps-7509ecbf.txt \
         --out forever/data/forever-instances.csv \
         --md forever/docs/FOREVER-INSTANCES.md --check
-    record_produced forever/data/forever-instances.csv forever/docs/FOREVER-INSTANCES.md
 else
     pending_instances=""
     for path in forever/data/forever-instances.csv forever/docs/FOREVER-INSTANCES.md; do
@@ -437,7 +447,6 @@ if [ "$had_pending" = 1 ]; then
         want=$(hash_of "$path" "$produced_hashes")
         if [ -z "$want" ]; then
             if ! git diff --quiet -- "$path"; then
-                keep_paths="$keep_paths $path"
                 rm -f "$validated"
                 echo "tbf-regen: $path changed while the generators ran; review it before committing" >&2
                 exit 1
@@ -446,7 +455,6 @@ if [ "$had_pending" = 1 ]; then
         fi
         now=$(git hash-object -- "$path" 2>/dev/null || true)
         if [ "$now" != "$want" ]; then
-            keep_paths="$keep_paths $path"
             rm -f "$validated"
             echo "tbf-regen: $path changed after validation; review it before committing" >&2
             exit 1
