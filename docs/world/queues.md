@@ -55,7 +55,7 @@ not need other players to find it.
 | `.bot lfg status` | Shows your entry: dungeon, role, the slots still missing and the bots already with you. |
 | `.bot lfg leave` | Leaves the fill and sends every bot it grouped with you back to its free life. |
 
-GameMasters have the same three verbs as `.tb lfg join|status|leave`; `.tb lfg status` shows every waiting player.
+Players have the same three verbs as `.tb lfg join|status|leave` for their own character (`.tb lfg status` shows only their own entry for a non-GM; a GameMaster sees every waiting player).
 
 Filling is demand-driven: with no listing and nobody waiting, no bot is grouped. The service is on by default
 ([`AiPlayerbot.RandomBotLftEnabled`](../server/settings/queues.md#aiplayerbotrandombotlftenabled)) and takes at most one
