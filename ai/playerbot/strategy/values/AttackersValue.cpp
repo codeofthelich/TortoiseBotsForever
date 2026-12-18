@@ -5,6 +5,7 @@
 #include "EnemyPlayerValue.h"
 #include "WorldPvpSeekChecks.h"
 #include "playerbot/policy/combat/AttackersAoeDensityPolicy.h"
+#include "playerbot/policy/combat/LeaderFightJoinPolicy.h"
 #include "MoveSpline.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "playerbot/policy/combat/TrainingDummyPolicy.h"
@@ -221,17 +222,25 @@ std::list<ObjectGuid> AttackersValue::Calculate()
 
 void AttackersValue::AddTargetsOf(Group* group, std::set<Unit*>& targets, std::set<ObjectGuid>& invalidTargets, bool getOne)
 {
+    Player* const master = GetMaster();
+    ObjectGuid const leaderGuid = group->GetLeaderGUID();
+    bool const joinAllowed = ai::LeaderFightJoinAllowed(
+        ai->HasStrategy("stay", ai->GetState()), ai->HasStrategy("passive", ai->GetState()));
     Group::MemberSlotList const& groupSlot = group->GetMemberSlots();
     for (Group::member_citerator itr = groupSlot.begin(); itr != groupSlot.end(); itr++)
     {
         // Only add group member targets that are alive and near the player
         Player* member = ObjectAccessor::FindPlayer(itr->guid);
+        bool const sameMapAndInstance = member &&
+            member->GetMapId() == bot->GetMapId() && member->GetInstanceId() == bot->GetInstanceId();
+        bool const leaderMasterOrTank = member && (member == master || member->GetGUID() == leaderGuid || PlayerbotAI::IsTank(member));
         if (member && (member != bot) &&
            sServerFacade.IsAlive(member) &&
            member->IsInWorld() &&
            !member->IsBeingTeleported() &&
-           (member->GetMapId() == bot->GetMapId()) &&
-           (sServerFacade.GetDistance2d(bot, member) <= GetRange()))
+           ai::GroupMemberAttackersInRange(sameMapAndInstance, sServerFacade.GetDistance2d(bot, member),
+               leaderMasterOrTank, member->IsInCombat(), joinAllowed, GetRange(),
+               sPlayerbotAIConfig.reactDistance))
         {
             AddTargetsOf(member, targets, invalidTargets, getOne);
 
@@ -250,20 +259,29 @@ bool AttackersValue::IsValidForGroup(Unit* target)
         return true;
 
     // Same membership rule as the fresh scan in AddTargetsOf(Group*): only
-    // alive, nearby members on our map fight for each other.
+    // alive, nearby members (or the leader/master/tank in combat, out to
+    // ReactDistance) on our map and instance fight for each other.
     Group* group = bot->GetGroup();
     if (group && !bot->InBattleground())
     {
+        Player* const master = GetMaster();
+        ObjectGuid const leaderGuid = group->GetLeaderGUID();
+        bool const joinAllowed = ai::LeaderFightJoinAllowed(
+            ai->HasStrategy("stay", ai->GetState()), ai->HasStrategy("passive", ai->GetState()));
         Group::MemberSlotList const& groupSlot = group->GetMemberSlots();
         for (Group::member_citerator itr = groupSlot.begin(); itr != groupSlot.end(); itr++)
         {
             Player* member = ObjectAccessor::FindPlayer(itr->guid);
+            bool const sameMapAndInstance = member &&
+                member->GetMapId() == bot->GetMapId() && member->GetInstanceId() == bot->GetInstanceId();
+            bool const leaderMasterOrTank = member && (member == master || member->GetGUID() == leaderGuid || PlayerbotAI::IsTank(member));
             if (member && (member != bot) &&
                sServerFacade.IsAlive(member) &&
                member->IsInWorld() &&
                !member->IsBeingTeleported() &&
-               (member->GetMapId() == bot->GetMapId()) &&
-               (sServerFacade.GetDistance2d(bot, member) <= GetRange()))
+               ai::GroupMemberAttackersInRange(sameMapAndInstance, sServerFacade.GetDistance2d(bot, member),
+                   leaderMasterOrTank, member->IsInCombat(), joinAllowed, GetRange(),
+                   sPlayerbotAIConfig.reactDistance))
             {
                 if (IsValid(target, member, bot))
                     return true;
