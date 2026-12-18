@@ -20,6 +20,8 @@
 #include "runtime/HireLifecycle.h"
 #include "runtime/AltBotService.h"
 #include "playerbot/policy/gear/VendorWeaponUpgradePolicy.h"
+#include "host/gear/TbGearRatingPure.h"
+#include "host/gear/TbGearSourceTier.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/TravelMgr.h"
 #include "host/TbGuidKey.h"
@@ -124,9 +126,14 @@ static void ForEachBagItem(Player* bot, Fn&& fn)
     }
 }
 
-static uint32 CountWeakGearSlots(Player* bot)
+// TBF gear rating (issue #1284): per-slot against the level norm, with a
+// PvP slot counted as exactly the norm so a WSG trinket never lifts the
+// rating of weak slots around it.
+static TortoiseBots::gear::GearRating RateBotGear(Player* bot)
 {
-    uint32 weak = 0;
+    using namespace TortoiseBots::gear;
+    GearRatingSlot slots[EQUIPMENT_SLOT_END] = {};
+    size_t count = 0;
     for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
     {
         if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
@@ -141,17 +148,18 @@ static uint32 CountWeakGearSlots(Player* bot)
         if (slot == EQUIPMENT_SLOT_RANGED && bot->GetClass() != CLASS_HUNTER)
             continue;
         Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        if (!item)
-        {
-            ++weak;
-            continue;
-        }
-        ItemTemplate const* proto = item->GetTemplate();
-        if (proto && (proto->GetClass() == ITEM_CLASS_WEAPON || proto->GetClass() == ITEM_CLASS_ARMOR) &&
-            proto->GetQuality() <= ITEM_QUALITY_NORMAL)
-            ++weak;
+        ItemTemplate const* proto = item ? item->GetTemplate() : nullptr;
+        GearRatingSlot& sample = slots[count++];
+        sample.empty = proto == nullptr;
+        sample.itemLevel = proto ? static_cast<uint16>(proto->GetBaseItemLevel()) : 0;
+        sample.pvp = proto && GearItemIsPvp(item->GetEntry());
     }
-    return weak;
+    return RateGearSlots(slots, count, bot->GetLevel());
+}
+
+static uint32 CountWeakGearSlots(Player* bot)
+{
+    return RateBotGear(bot).belowNormSlots;
 }
 
 struct MarketSellableScan
@@ -223,6 +231,7 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
     facts.spendableCopper = AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::anything);
     facts.ahMoneyCopper = AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::ah);
     facts.weakOrEmptySlots = CountWeakGearSlots(bot);
+    facts.underGeared = TortoiseBots::gear::GearRatingUnderGeared(RateBotGear(bot));
     MarketSellableScan const sellable = ScanMarketSellables(bot);
     facts.sellableLootCount = sellable.count;
     facts.depositCopper = sellable.minDeposit;
