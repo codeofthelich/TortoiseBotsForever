@@ -11,6 +11,7 @@
     } \
 } while (0)
 
+using ai::DungeonFollowHoldOwnsTick;
 using ai::FindFollowHoldPoint;
 using ai::FollowHoldPack;
 using ai::FollowHoldPoint;
@@ -48,9 +49,20 @@ int main()
     // Leader fighting: the hold still stands before the packs on the way (a bot walking to a fight 300 yd off pulls
     // every pack between, ZG walk 29); the pack the leader fights is in combat, never a hold pack.
     CHECK(UseDungeonFollowHold(true, true, false, true, 80.0f));
+    CHECK(UseDungeonFollowHold(true, true, false, true, 80.0f, false, true));
     CHECK(UseDungeonFollowHold(true, true, false, true, 27.0f, true));
+    // A stay/passive order closes the gate: the player's order wins.
+    CHECK(!UseDungeonFollowHold(true, true, false, false, 80.0f, false, false));
+    CHECK(!UseDungeonFollowHold(true, true, false, true, 80.0f, false, false));
     CHECK(!UseDungeonFollowHold(true, true, false, false, 30.0f));  // leader close: core follow
-    std::cout << "  [PASS] gate: dungeon, bot out of combat, leader far ahead, option on\n";
+    // While the leader fights, the route walk owns the tick only while it
+    // walks or holds before a pack it would pull; otherwise ordinary
+    // follow/combat movement gets the tick, so the gate never parks the bot.
+    CHECK(DungeonFollowHoldOwnsTick(true, true));
+    CHECK(!DungeonFollowHoldOwnsTick(true, false));
+    CHECK(DungeonFollowHoldOwnsTick(false, false));
+    CHECK(DungeonFollowHoldOwnsTick(false, true));
+    std::cout << "  [PASS] gate: dungeon, bot out of combat, leader far ahead, option on, orders win\n";
 
     // Hysteresis: on beyond 30 yd, stays on until the leader is within 25 yd.
     CHECK(kDungeonFollowHoldReleaseDistanceYd == 25.0f);
@@ -83,7 +95,8 @@ int main()
     }
     std::cout << "  [PASS] Uldaman west-room route holds outside the aggro radius\n";
 
-    // A pack well off the route does not stop the bot.
+    // A pack well off the route does not stop the bot, including a bot
+    // walking to a fighting leader.
     {
         const FollowHoldPoint route[] = { { 0.0f, 0.0f, 0.0f }, { 40.0f, 0.0f, 0.0f }, { 80.0f, 0.0f, 0.0f } };
         const FollowHoldPack packs[] = { { 40.0f, 30.0f, 0.0f, 20.0f, kDungeonFollowHoldZRangeYd } };
