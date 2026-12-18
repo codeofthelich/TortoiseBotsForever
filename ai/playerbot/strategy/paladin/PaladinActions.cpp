@@ -80,7 +80,7 @@ bool CastConsecrationAction::isUseful()
         if (Unit* const target = AI_VALUE(Unit*, "current target"))
             if (Creature* const creature = target->ToCreature())
                 if (bot->GetDistance(creature) <= 8.0f &&
-                    (creature->IsDungeonBoss() || creature->isWorldBoss() || creature->isElite()))
+                    (creature->IsDungeonBoss() || creature->isWorldBoss() || creature->IsElite()))
                     return true;
 
     return inReach == 2 && mana >= 70;
