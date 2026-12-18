@@ -810,7 +810,7 @@ Unit* DpsTargetValue::Calculate()
         tankTarget = GetGroupTankTarget(ai);
     if (tankTarget)
     {
-        if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
+        if (!ccProbe.IsCcTarget(tankTarget) &&
             !FindNonCcTargetStrategy::SkipsCrowdControlledTarget(ai, tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
             !RunnerNotPicked(ai, bot, tankTarget) &&

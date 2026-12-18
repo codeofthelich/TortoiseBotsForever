@@ -29,6 +29,10 @@ namespace ai
         bool ArmsMeleeSwing();
         bool IsTargetValid(Player* requester, Unit* target, float maxDistance = 0.0f);
 
+        // Stealth hold timeout bookkeeping (one AttackAction object per bot).
+        ObjectGuid stealthHoldTarget;
+        uint32_t stealthHoldSinceMs = 0;
+
 #ifdef GenerateBotHelp
         virtual std::string GetHelpName() { return "attack"; }
         virtual std::string GetHelpDescription()

@@ -120,6 +120,20 @@ public:
         if (!assignedTarget && !autoCc && IsGroupFighting(creature))
             return;
 
+        autocc::Spell const ccSpell = autoCc ? autocc::SpellFromName(spell) : autocc::Spell::None;
+        std::uint32_t const ccKind = autocc::SpellPermissionKind(ccSpell);
+        if (autoCc && !assignedTarget &&
+            (ccSpell == autocc::Spell::None ||
+             !autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) ||
+             !autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()) ||
+             (ccKind != 0 && (ai->GetCcDeniedMask() & ccKind) != 0)))
+        {
+            TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc",
+                "spell=" + spell + " entry=" + std::to_string(creature->GetEntry()) + " spell-unfit type=" +
+                std::to_string(creature->GetCreatureType()));
+            return;
+        }
+
         if (!ai->CanCastSpell(spell, creature, true, nullptr, assignedTarget, true))
         {
             if (autoCc)
@@ -162,15 +176,9 @@ public:
         // also lifts the dungeon mark gate).
         if (autoCc)
         {
-            autocc::Spell const ccSpell = autocc::SpellFromName(spell);
-            if (ccSpell == autocc::Spell::None || !autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) ||
-                !autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()))
-                TortoiseBots::WhyTraceService::Instance().Note(ai, "autocc",
-                    "spell=" + spell + " entry=" + std::to_string(creature->GetEntry()) + " spell-unfit type=" +
-                    std::to_string(creature->GetCreatureType()));
             if (ccSpell != autocc::Spell::None &&
-                autocc::SpellAllowedForAutoCc(ccSpell, bot->IsInCombat()) &&
-                autocc::SpellFitsCreature(ccSpell, creature->GetCreatureType()) &&
+                autocc::SpellUsableForAutoCcOnCreature(ccSpell, creature->GetCreatureType(), bot->IsInCombat(),
+                    ai->GetCcDeniedMask()) &&
                 IsAutoCcTarget(creature))
             {
                 float const distance = sServerFacade.GetDistance2d(bot, creature);
