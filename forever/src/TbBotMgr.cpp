@@ -80,6 +80,7 @@
 #include "host/TbPetHelpers.h"
 #include "host/pool/TbPoolDb.h"
 #include "host/pool/TbPoolDayRhythm.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "ObjectAccessor.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -1158,6 +1159,8 @@ std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, u
         return "no such account";
     if (!sObjectMgr->GetPlayerInfo(race, playerClass))
         return "that race and class do not go together";
+    if (!world::IsForeverPair(race, playerClass))
+        return "Forever does not offer that race and class together";
     if (ObjectMgr::CheckPlayerName(name, LOCALE_enUS, true) != CHAR_NAME_SUCCESS)
         return "that name is not allowed";
     if (!sCharacterCache->GetCharacterGuidByName(name).IsEmpty())

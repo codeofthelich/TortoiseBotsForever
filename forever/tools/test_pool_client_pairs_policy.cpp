@@ -19,7 +19,7 @@ static std::uint8_t const kClasses[] = { w::ClassWarrior, w::ClassPaladin, w::Cl
 
 static bool IsClientPair(std::uint8_t race, std::uint8_t klass)
 {
-    return (w::ClientClassMask(race) & (1u << klass)) != 0;
+    return w::IsForeverPair(race, klass);
 }
 
 int main()
@@ -31,10 +31,10 @@ int main()
             if (IsClientPair(race, klass))
             {
                 ++pairs;
-                CHECK(w::IsCensusPair(race, klass));
+                CHECK(w::IsForeverPair(race, klass));
             }
-            else if (w::IsVanillaRace(race))
-                CHECK(!w::IsVanillaPair(race, klass));
+            else
+                CHECK(!w::IsForeverPair(race, klass));
     CHECK(pairs == 56);
     CHECK(IsClientPair(w::RaceUndead, w::ClassPaladin) && IsClientPair(w::RaceDwarf, w::ClassShaman));
     CHECK(!IsClientPair(w::RaceTauren, w::ClassPaladin) && !IsClientPair(w::RaceNightElf, w::ClassMage));

@@ -4,6 +4,7 @@
 // names the page, action packs the choice(s) made so far; every page re-validates the packed selection
 // because a menu can outlive a level, a config reload or an unlock change.
 #include "host/TbCoreGlue.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "host/hire/TbHireRecruiter.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -80,7 +81,7 @@ wizard::OfferSide OfferSideFor(Player* player, Creature* recruiter)
 
 bool RaceOffered(Player* player, Creature* recruiter, uint8 classId, uint8 race)
 {
-    if (!sObjectMgr->GetPlayerInfo(race, classId))
+    if (!sObjectMgr->GetPlayerInfo(race, classId) || !TortoiseBots::world::IsForeverPair(race, classId))
         return false;
     switch (OfferSideFor(player, recruiter))
     {

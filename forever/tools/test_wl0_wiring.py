@@ -18,6 +18,7 @@ REG = (ROOT / "forever/src/host/pool/TbPoolRegistry.cpp").read_text()
 CREATE_H = (ROOT / "forever/src/host/pool/TbPoolCreate.h").read_text()
 CREATE = (ROOT / "forever/src/host/pool/TbPoolCreate.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/world/PoolCompositionPolicy.h").read_text()
+PAIRS = (ROOT / "ai/playerbot/policy/world/ForeverRacePairs.h").read_text()
 POLICY_TEST = (ROOT / "forever/tools/test_pool_composition_policy.cpp").read_text()
 SCHED_H = (ROOT / "forever/src/host/pool/TbPoolScheduler.h").read_text()
 SCHED = (ROOT / "forever/src/host/pool/TbPoolScheduler.cpp").read_text()
@@ -91,11 +92,11 @@ class Creation(unittest.TestCase):
         self.assertIn("if (composition.race && clientPairs && !s.lineageJob)", body)
         self.assertIn("PickBotCharacterName(composition.race, composition.klass, gender)", body)
         # And the policy is the one the spec pins: the vanilla pairs, the races the test refuses.
-        self.assertIn("RaceHuman = 1", POLICY)
-        self.assertIn("RaceTroll = 8", POLICY)
-        self.assertIn("ClassDruid = 11", POLICY)
-        for refused in ("IsVanillaPair(w::RaceHuman, 6 /*death knight*/)", "IsVanillaPair(w::RaceOrc, w::ClassPaladin)",
-                        "IsVanillaPair(w::RaceTauren, w::ClassRogue)"):
+        self.assertIn("RaceHuman = 1", PAIRS)
+        self.assertIn("RaceTroll = 8", PAIRS)
+        self.assertIn("ClassDruid = 11", PAIRS)
+        for refused in ("IsForeverPair(w::RaceHuman, 6 /*death knight*/)", "IsForeverPair(w::RaceOrc, w::ClassPaladin)",
+                        "IsForeverPair(w::RaceTauren, w::ClassRogue)"):
             self.assertIn(refused, POLICY_TEST)
         self.assertIn("perRace[race] >= 12 && perRace[race] <= 13", POLICY_TEST)
 
@@ -486,7 +487,8 @@ class Behaviour(unittest.TestCase):
                     "forever/src/host/pool/TbPoolDb.h",
                     "forever/src/host/TbPoolAuth.h", "forever/src/host/TbCharStore.h", "forever/src/host/TbSqlNames.h", "forever/src/host/TbSqlNamesPure.h",
                     "forever/src/host/TbPoolNameHelpers.h",
-                    "ai/playerbot/policy/world/PoolRegistryPolicy.h", "ai/playerbot/policy/world/PoolCompositionPolicy.h",
+                    "ai/playerbot/policy/world/PoolRegistryPolicy.h",
+                    "ai/playerbot/policy/world/ForeverRacePairs.h", "ai/playerbot/policy/world/PoolCompositionPolicy.h",
                     "ai/playerbot/policy/world/PoolClientPairsPolicy.h",
                     "ai/playerbot/policy/world/PoolPurgePolicy.h",
                     "ai/playerbot/policy/world/PoolResetSafetyPolicy.h", "runtime/policy/infra/PoolResetPolicy.h"):
