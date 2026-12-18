@@ -1,0 +1,9 @@
+{
+  "plan": "blackmaw_hold",
+  "name": "Blackmaw Hold",
+  "group": "dungeon",
+  "order": 6,
+  "map": 2974,
+  "status": "Offline only. For an assembled bot party, use `.tb tele party <leader> 2974 3372.760 3810.514 308.379 4.788` to start on the first stand. With server area triggers enabled, `.tb enter party map 2974` lands near the exit. Move the leader to the first stand before gathering followers. Defend Elder Bramblesnap through Purify. After Behemoth the bot-led run brings the living party to the cave and verifies every landing. No player crossing is provided.",
+  "bosses": "Impaan (247206), Tunnelweb Matriarch (250034), Withermaw (247195), Bonesnout (247198), Unbound Spirit (247231), Elder Shaman Bloodmane (247209), Blackmaw Behemoth with Clawbert (247207, 247996), Varrox (247234)"
+}

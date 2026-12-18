@@ -298,20 +298,36 @@ inline uint8_t ParseClassWord(std::string const& word)
     return 0;
 }
 
+// The two Skyborne races (95 Alliance, 96 Horde) share the one command word `skyborne`; ParseRaceWord
+// answers this sentinel and ResolveHireRace picks the side from the hirer.
+inline constexpr uint8_t kHireRaceSkyborneAlliance = 95;
+inline constexpr uint8_t kHireRaceSkyborneHorde = 96;
+inline constexpr uint8_t kHireRaceSkyborne = 255;
+
 inline uint8_t ParseRaceWord(std::string const& word)
 {
     struct Name { char const* text; uint8_t race; };
     static Name const names[] = {
         { "human", 1 }, { "orc", 2 }, { "dwarf", 3 }, { "nightelf", 4 }, { "night", 4 },
         { "undead", 5 }, { "scourge", 5 }, { "tauren", 6 }, { "gnome", 7 }, { "troll", 8 },
-        { "goblin", 9 }, { "bloodelf", 10 }, { "draenei", 11 } };
+        { "skyborne", kHireRaceSkyborne } };
     for (Name const& name : names)
         if (word == name.text)
             return name.race;
     uint32_t number = 0;
-    if (detail::ParseNumber(word, number) && number >= 1 && number <= 11)
+    if (detail::ParseNumber(word, number) &&
+        ((number >= 1 && number <= 8) || number == kHireRaceSkyborneAlliance || number == kHireRaceSkyborneHorde))
         return static_cast<uint8_t>(number);
     return 0;
+}
+
+// `skyborne` is faction-neutral in the command: the hirer's side maps it to the pair table's race
+// for that faction (95 Alliance, 96 Horde). Every other race passes through unchanged.
+inline uint8_t ResolveHireRace(uint8_t race, bool alliance)
+{
+    if (race == kHireRaceSkyborne)
+        return alliance ? kHireRaceSkyborneAlliance : kHireRaceSkyborneHorde;
+    return race;
 }
 
 inline std::optional<uint8_t> ParseGenderWord(std::string const& word)
@@ -577,6 +593,17 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
             out.requestedLevel = levelWord;
             ++index;
             continue;
+        }
+        // 95/96 are race ids, not bare levels: ParseBareHireLevel would otherwise claim any number >= 12.
+        if (!out.race)
+        {
+            uint32_t raceNumber = 0;
+            if (detail::ParseNumber(token, raceNumber) &&
+                (raceNumber == kHireRaceSkyborneAlliance || raceNumber == kHireRaceSkyborneHorde))
+            {
+                out.race = static_cast<uint8_t>(raceNumber);
+                continue;
+            }
         }
         if (ParseBareHireLevel(token, levelWord))
         {

@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: maraudon_orange
+map: 349
+dungeon: Maraudon (orange side)
+order: 9
+reference_order: 14
+level: 52
+proof: full run
+proof_date: 2026-12-14
+proof_note: "Rotgrip left alone"
+players_blurb: "The proven route, its seven legs, 139 pulls, six bosses, the sludge pull's known gap and the level-52 proof's limits."
+guide_blurb: "the seven legs, 139 pulls and six bosses, proven at level 52"
 ---
 
 # Maraudon Orange Guide
@@ -86,7 +97,7 @@ end note as a kill. This proof killed all six boss steps.
   go at about 49 percent tank health and sent the tank down the ramp out of the healer's sight, which wiped earlier
   level-50 runs. The level-52 proof cleared the pull, but the healer and the hunter died there, and the run revived
   them and went on by itself with no pause and no wipe. A step that had deaths in earlier runs is why this run is
-  CLEARED and not CLEAN. **The crowd-control role row comes with the run-code fix.**
+  CLEARED and not CLEAN. **The proof had no crowd control on the dryad pair** (see Known limits).
 - **Rotgrip and the two lake-floor Thessala Hydras are left alone.** Rotgrip's spawn and path are under the surface,
   and the two hydras (12207) stand 10-12 yd below it; the walk onto the lake floor is refused as unreachable liquid.
   No gate, door or key needs them, so the plan stays on the shore and climbs to Princess Theradras on the dry upper
@@ -100,9 +111,10 @@ end note as a kill. This proof killed all six boss steps.
   No boss step carries a per-boss order from the boss-tactics tables.
 - **The kill-first list is the plan's own.** It runs in this order: entry 12217, then the Barbed Lasher (12219),
   then the Creeping Sludge (12222). It orders the focus inside a fight; it does not make a pack hit the party at once.
-- **Automatic crowd control was off in the proof** (`AiPlayerbot.DungeonRunAutoCc = 0`, the shipped default). The plan's
-  `cc_priority` names the Celebrian Dryad (11793) and the Sister of Celebrian (11794); the crowd-control role row
-  comes with the run-code fix.
+- **No crowd control on the dryad pair.** The plan's `cc_priority` names the Celebrian Dryad (11793) and the Sister of
+  Celebrian (11794), but automatic crowd control was off in the proof (`AiPlayerbot.DungeonRunAutoCc = 0`, the shipped
+  default) and the plan has no crowd-control role row for either of them. The run code does not add one yet, so until
+  that run-code fix lands the pair is fought with no crowd control.
 - **The stand-before-pull search is not wired.** `AiPlayerbot.DungeonRunStandPullPreCc` is not read by this build, so
   its proof value (`0`) changes nothing. The plan's own authored stand pulls are the only ones that happen.
 - **A stalled walk is named, not hidden.** With `AiPlayerbot.DungeonRunStallGuards = 1` the run names a walk re-sent

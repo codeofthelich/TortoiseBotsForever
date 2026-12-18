@@ -8,6 +8,7 @@
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/FormationStationPolicy.h"
+#include "playerbot/MovementReasonLogPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
@@ -95,6 +96,14 @@ namespace ai
             memberFleeRefusedKey = other.memberFleeRefusedKey;
             moveFailReason = other.moveFailReason;
             movePathType = other.movePathType;
+            splineId = other.splineId;
+            splineTravel = other.splineTravel;
+            splineWalk = other.splineWalk;
+            travelDestSet = other.travelDestSet;
+            travelDestMapId = other.travelDestMapId;
+            travelDestX = other.travelDestX;
+            travelDestY = other.travelDestY;
+            travelDestZ = other.travelDestZ;
             cachedMovePathType = other.cachedMovePathType;
             positionMoveFailMs = other.positionMoveFailMs;
             moveTries = other.moveTries;
@@ -114,6 +123,7 @@ namespace ai
             placeUnstick = other.placeUnstick;
             stayWalk = other.stayWalk;
             formationStation = other.formationStation;
+            movementReasonLog = other.movementReasonLog;
             rangedLosSearch = other.rangedLosSearch;
             moveEvent = Event();
         }
@@ -138,6 +148,14 @@ namespace ai
             nextTeleport = 0;
             moveFailReason = 0;
             movePathType = 0;
+            splineId = 0;
+            splineTravel = false;
+            splineWalk = false;
+            travelDestSet = false;
+            travelDestMapId = 0;
+            travelDestX = 0.0f;
+            travelDestY = 0.0f;
+            travelDestZ = 0.0f;
             cachedMovePathType = 0;
             positionMoveFailMs = 0;
             moveEvent = Event();
@@ -210,6 +228,19 @@ namespace ai
         // (WorldPosition::LastPathStepType; 0 = no pathfinding on that try).
         // The FAILED action-log line shows it (MoveFailNotePolicy.h).
         uint32 movePathType = 0;
+        // Spline id launched by DispatchMovement's own MovebyPath, so a travel leg still in flight can be told
+        // from another movement owning the spline (TravelLegChainDue). 0 = none / not our leg.
+        uint32 splineId = 0;
+        // True when the stamped spline was launched by an actual travel dispatch (MoveToTravelTargetAction):
+        // only such a leg may be chained (TravelLegChainDue); other module legs keep splineId above for swim state.
+        bool splineTravel = false;
+        // Walk/run mode the stamped spline was launched with: a dispatch that wants the other mode never retains it.
+        bool splineWalk = false;
+        // Destination of the last travel dispatch, recorded by MoveToTravelTargetAction::Execute, so a replacement
+        // travel order (a new destination) can interrupt the leg still walking to the previous one.
+        bool travelDestSet = false;
+        uint32 travelDestMapId = 0;
+        float travelDestX = 0.0f, travelDestY = 0.0f, travelDestZ = 0.0f;
         // Cached PathType matching lastPath so route-cache hits preserve live-navmesh
         // classification across subsequent DispatchMovement calls.
         uint32 cachedMovePathType = 0;
@@ -268,6 +299,9 @@ namespace ai
         // its trigger, its action and the follow action's yield. clear() leaves
         // it alone: a move's clear must not lose the hysteresis mid-walk.
         FormationStationMemory formationStation;
+        // The movement reason log's rate limit (MovementReasonLogPolicy.h).
+        // clear() leaves it alone so a move's clear cannot reset the throttle.
+        MovementReasonLogState movementReasonLog;
         // Out-of-LOS spot search rate limit and retry counter (RangedApproachPolicy.h);
         // clear() leaves it alone so MoveTo2 arrival clears do not wipe the retry count.
         RangedLosSearchState rangedLosSearch;

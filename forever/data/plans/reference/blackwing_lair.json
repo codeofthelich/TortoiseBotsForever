@@ -1,0 +1,8 @@
+{
+  "plan": "blackwing_lair",
+  "name": "Blackwing Lair",
+  "group": "raid",
+  "order": 2,
+  "map": 469,
+  "bosses": "Razorgore the Untamed (12435), Vaelastrasz the Corrupt (13020, event hold), Broodlord Lashlayer (12017), Firemaw (11983), Ebonroc (14601), Flamegor (11981), Chromaggus (14020), Nefarian (11583, event hold)"
+}

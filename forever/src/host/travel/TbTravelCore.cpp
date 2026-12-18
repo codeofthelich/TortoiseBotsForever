@@ -336,11 +336,13 @@ namespace
                     (npcFlags & UNIT_NPC_FLAG_REPAIR) != 0, vendorStock, boss, grind);
                 if (npcFlags & UNIT_NPC_FLAG_AUCTIONEER)
                 {
-                    purpose |= travel_errand::AuctionHouse;
                     uint32 houseId = 0;
                     AuctionHouseEntry const* house = AuctionHouseMgr::GetAuctionHouseEntry(info.faction, &houseId);
                     FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(info.faction);
                     uint32_t const factionGroup = faction ? uint32_t(faction->FactionGroup) : 0;
+                    // The neutral goblin house is not a faction capital; the bot market only uses faction houses.
+                    if (house && houseId != 7)
+                        purpose |= travel_errand::AuctionHouse;
                     for (auto const& spawn : spawnRow->second)
                     {
                         AuctionHouseMapData().insert(spawn.getMapId());

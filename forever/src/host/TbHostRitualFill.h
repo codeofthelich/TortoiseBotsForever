@@ -50,10 +50,10 @@ bool HoldNamed(Player* bot, GameObject* go, Player* initiator, std::uint32_t cas
 // is the object template's ritual.casters. World thread.
 bool HasRoomForUser(GameObject* go, std::uint32_t casters);
 
-// Ends any hold this bot has when its owner gives it an explicit order (`follow`/`stay`/`attack` by whisper or in party
-// chat, or `.bot follow|stay|attack`), so an order beats the fill as well as a `use` hold. The bot is not picked again for
-// that object while its target lives, or the fill would hold it again on the next tick. False when the bot is not held, so
-// the order still reaches the engine and runs. World thread.
+// Ends any hold this bot has when its owner gives it an accepted order (by whisper, party chat, `.bot`, `.tb order`,
+// or the addon channel), so an order beats the fill as well as a `use` hold. The bot is not picked again for that
+// object while its target lives, or the fill would hold it again on the next tick. False when the bot is not held,
+// so the order still reaches the engine and runs. World thread.
 bool ReleaseForOrder(Player* bot);
 
 // Whether the automatic fill is on (TortoiseBots.RitualFill.Enable). The chat words read it to decide who clicks a summoned

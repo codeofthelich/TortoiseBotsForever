@@ -55,6 +55,12 @@ namespace ai
     // the surfacing move went out (or was held) this tick.
     bool SurfaceForBreath(PlayerbotAI* ai, Player* bot);
 
+    // Opt-in movement reason log (AiPlayerbot.MovementReasonLog,
+    // MovementReasonLogPolicy.h): one rate-limited line for a point move an
+    // out-of-combat grouped bot issues.
+    void LogMovementReason(PlayerbotAI* ai, Player* bot, char const* actionName, char const* kind,
+        uint32 mapId, float x, float y, float z);
+
     // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
 
@@ -180,7 +186,8 @@ namespace ai
         // BOTPERF window counters for ResolveMovePath: a call answered from the cached
         // route is a reuse, a call that plans the route again is a rebuild. BotManager
         // reads and resets both when it writes the BOTPERF line.
-        static bool LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk = false, uint32* pathTypeOut = nullptr);
+        static bool LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk = false, uint32* pathTypeOut = nullptr,
+            char const* actionName = "land walk");
         static std::atomic<uint32_t> routeReuseCount;
         static std::atomic<uint32_t> routeRebuildCount;
     protected:
@@ -232,7 +239,7 @@ namespace ai
         // height-clamped), behind the bot's own start, before the launch: a support walk that would cross an idle pack is no
         // walk at all. `exactRoute`: the caller's points are the checked route, so the hazard rewrite and the stored-leg
         // replay (which both re-path it) are skipped.
-        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute = false, bool supportWalkRouteGuard = false);
+        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute = false, bool supportWalkRouteGuard = false, bool travelDispatch = false);
         // The navmesh-island unstick (AiPlayerbot.DungeonRunPlaceUnstick, PlaceUnstickPolicy.h): feeds a
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the
         // policy says so. True when the bot was teleported.

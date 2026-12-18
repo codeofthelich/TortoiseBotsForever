@@ -40,6 +40,7 @@ class AttackOrderWiringTest(unittest.TestCase):
         # A player's attack order may carry the player's own target in the event ("tb order").
         self.assertIn("Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true)", rti)
         self.assertIn("Attack(requester, rtiTarget, sPlayerbotAIConfig.reactDistance, true)", rti)
+        self.assertIn("Attack(requester, unit, sPlayerbotAIConfig.reactDistance, true)", rti)
         for path in ACTIONS.glob("*.cpp"):
             if path.name == "AttackAction.cpp":
                 continue

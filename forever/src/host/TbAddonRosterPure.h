@@ -24,6 +24,14 @@ namespace roster
 // serverProtocol (1) >= C.MIN_MODULE_PROTOCOL (0) (Core.lua CompatProblem).
 inline constexpr unsigned kAddonProtocol = 1;
 inline constexpr unsigned kMinAddonProtocol = 1;
+// #1292: the oldest TBF Manager release that commands bots over the addon channel and never falls back to a GM-only
+// `.tb` chat word. Handshake cap `min-addon=<version>`; older addons ignore the unknown token, the new addon shows
+// its update notice. The addon repo reads this token; the server only advertises it.
+inline constexpr char const* kMinAddonVersion = "1.1.0";
+inline std::string MinAddonCap()
+{
+    return std::string("min-addon=") + kMinAddonVersion;
+}
 
 // The roster CAPS line: the fixed tokens earned by this piece plus what the
 // other pieces advertised at startup (AdvertisedCaps), with "tb-gm" last when
@@ -31,18 +39,18 @@ inline constexpr unsigned kMinAddonProtocol = 1;
 // the permission every .tb row asks for). Only tokens whose feature really
 // works reach the line: each piece advertises exactly the tokens its verbs
 // earn, so the addon never lights a button whose send comes back ACTION_ERR.
-// The rest of TB's set (inventory, behavior, loot-log, downtime, professions,
+// The rest of TB's set (inventory, behavior, loot-log, professions,
 // blessing, blessing-player, choice, focus-mark, use-object, guild-orders,
 // guild-order-steps, guild-order-nobuy, dungeon-run) comes from the piece
-// whose verb earns it (AdvertisedCaps); focus-mark stays dark until the direct
-// focus order lands.
+// whose verb earns it (AdvertisedCaps); live-config caps (downtime, autogear,
+// upkeep, guild-order-nobuy, guild-order-farm) are appended at handshake time.
 inline std::vector<std::string> CapsFor(std::vector<std::string> advertisedCaps, bool hasTbPermission)
 {
     // TB advertises claimed-roster unconditionally and the stream below is
     // live (empty until the guild-bot stores land). The advertised extras
     // arrive sorted from the channel; "tb-gm" stays per-requester, never in
     // the shared set.
-    std::vector<std::string> caps = { "claimed-roster" };
+    std::vector<std::string> caps = { "claimed-roster", MinAddonCap() };
     caps.insert(caps.end(), advertisedCaps.begin(), advertisedCaps.end());
     if (hasTbPermission)
         caps.push_back("tb-gm");
@@ -242,12 +250,17 @@ inline std::string CapsLine(std::vector<std::string> const& caps)
     return "TBM:CAPS|" + JoinTokens(caps);
 }
 
-// TB's AddonCommandChannel verdict (Info.cpp:382-397): the addon sends its
-// next commands over the channel only while this says "party".
+// AddonCommandChannel verdict: "party" when the addon channel is on and the
+// requester is in a non-BG group (or pre-BG group); "whisper" when the channel
+// is on and the requester is solo or in a BG group (self-whispered TBM
+// transport); "none" when the addon channel is off. Old addons treat anything
+// other than "party" as chat fallback.
 inline std::string TransportVerdict(bool addonChannelOn, bool grouped, bool bgGroup)
 {
-    if (!addonChannelOn || !grouped || bgGroup)
+    if (!addonChannelOn)
         return "none";
+    if (!grouped || bgGroup)
+        return "whisper";
     return "party";
 }
 

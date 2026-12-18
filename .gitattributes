@@ -10,3 +10,12 @@ CHANGELOG.md merge=union
 docs/server/config-keys.md merge=tbf-regen
 forever/conf/aiplayerbot.conf.dist merge=tbf-regen
 runtime/DecisionCaptureFields.gen.h merge=tbf-regen
+forever/data/forever-instances.csv merge=tbf-regen
+forever/docs/FOREVER-INSTANCES.md merge=tbf-regen
+tools/observability/web/data/boss_abilities.json merge=tbf-regen
+tools/observability/web/data/trash_abilities.json merge=tbf-regen
+tools/observability/internal/bosstactics/raids.csv merge=tbf-regen
+
+# The docs list and reference files carry authored YAML front matter and prose around generated rows and
+# blocks, so they merge normally: authored conflicts stay conflicts. After resolving them,
+# tools/regen-after-merge.sh rebuilds the generated blocks from the per-dungeon front matter and plan SQL.

@@ -148,6 +148,8 @@ public:
         uint32 accountId = 0;
         bool online = false;
         bool deleted = false;
+        uint8 race = 1;
+        uint8 klass = 1;
     };
 
     // The lineage table (host/pool/TbPoolLineageStore.cpp): one row per level 1 alt a level 60 pool character rolled.
@@ -367,19 +369,30 @@ public:
         }
 
         // --- the startup reset (TbPoolReset.cpp): its own SQL shapes, parsed strictly ---
-        if (sql.rfind("SELECT `guid`, `account`, `name` FROM `characters` WHERE `account` IN (", 0) == 0)
+        if (sql.rfind("SELECT `guid`, `account`, `name`, `race`, `class` FROM `characters` WHERE `account` IN (", 0) == 0)
         {
             if (failCoreReads)
                 return nullptr;
-            std::string const where = sql.substr(std::string("SELECT `guid`, `account`, `name` FROM `characters` WHERE `account` IN (").size());
+            std::string const where = sql.substr(std::string("SELECT `guid`, `account`, `name`, `race`, `class` FROM `characters` WHERE `account` IN (").size());
             std::set<uint32> ids;
             for (std::string const& part : Split(where.substr(0, where.find(')'))))
                 ids.insert(uint32(std::strtoul(part.c_str(), nullptr, 10)));
             std::vector<std::vector<Field>> out;
             for (CoreCharacterRow const& row : coreCharacters)
                 if (ids.count(row.accountId))
-                    out.push_back({ Num(row.guid), Num(row.accountId), Text(row.name) });
+                    out.push_back({ Num(row.guid), Num(row.accountId), Text(row.name), Num(row.race), Num(row.klass) });
             return MakeResult(std::move(out));
+        }
+        if (sql.rfind("SELECT COUNT(*) FROM `guild_member` WHERE `guid` = ", 0) == 0)
+        {
+            if (failGuildReads)
+                return nullptr;
+            uint64 const guid = std::strtoull(sql.substr(std::string("SELECT COUNT(*) FROM `guild_member` WHERE `guid` = ").size()).c_str(), nullptr, 10);
+            uint64 count = 0;
+            for (GuildMemberRow const& row : guildMembers)
+                if (row.guid == guid)
+                    ++count;
+            return MakeResult({ { Num(count) } });
         }
         if (sql.rfind("SELECT COUNT(*) FROM `guild` g JOIN `guild_member` gm ON gm.`guildid` = g.`guildid` LEFT JOIN `characters` c ON c.`guid` = gm.`guid` LEFT JOIN `tb_pool_character` p ON p.`guid` = gm.`guid` AND p.`state` = 'ready' WHERE ", 0) == 0)
             return GuildOutsiderAnswer(sql, true);

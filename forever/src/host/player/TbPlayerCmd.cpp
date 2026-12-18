@@ -21,6 +21,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "TbBotMgr.h"
+#include "ai/playerbot/policy/world/ForeverRacePairs.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbPerfGuard.h"
 #include "host/TbHostAltBots.h"
@@ -392,7 +393,7 @@ bool HandleHire(Player* player, std::string_view tail)
     }
     hire::Selection selection;
     selection.classId = parse.classId;
-    selection.race = parse.race;
+    selection.race = hire::ResolveHireRace(parse.race, player->GetTeam() == ALLIANCE);
     selection.gender = parse.gender;
     selection.role = parse.role;
     selection.roleGiven = parse.roleWordGiven;
@@ -403,10 +404,11 @@ bool HandleHire(Player* player, std::string_view tail)
     {
         // The hirer's faction's races that can be the class, as the core's own player info says.
         std::vector<uint8> pool;
-        for (uint32 race = 1; race <= 11; ++race)
-            if (Player::TeamForRace(static_cast<uint8>(race)) == player->GetTeam() &&
-                sObjectMgr->GetPlayerInfo(race, selection.classId))
-                pool.push_back(static_cast<uint8>(race));
+        for (uint8 race : TortoiseBots::world::kForeverRaces)
+            if (Player::TeamForRace(race) == player->GetTeam() &&
+                sObjectMgr->GetPlayerInfo(race, selection.classId) &&
+                TortoiseBots::world::IsForeverPair(race, selection.classId))
+                pool.push_back(race);
         if (pool.empty())
         {
             Refuse(player, "hire", "bad-choice", "No race of your faction can be that class.");

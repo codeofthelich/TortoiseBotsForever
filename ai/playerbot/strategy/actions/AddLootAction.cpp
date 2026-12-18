@@ -8,6 +8,8 @@
 #include "TbBotMgr.h"
 
 #include "playerbot/LootObjectStack.h"
+#include "playerbot/GatherSpotPolicy.h"
+#include "playerbot/TravelMgr.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/policy/travel/TravelInstancePolicy.h"
@@ -307,7 +309,11 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     GatherLootFacts facts;
     facts.found = wo != nullptr && !loot.IsEmpty();
     facts.skillLock = facts.found && loot.skillId != SKILL_NONE;
-    facts.visible = facts.skillLock && sServerFacade.IsWithinLOSInMap(bot, wo);
+    // The server opens a game object with no line-of-sight test at all (Spell::CheckEffectTarget(GameObject),
+    // only the interaction range), so a node in reach is in sight. Farther out only the static map counts
+    // (walls, caves), not M2 doodads nor the deposit's own dynamic model: those hid nodes at 0-3 yd (live #1261).
+    facts.visible = facts.skillLock && (wo->IsWithinDistInMap(bot, INTERACTION_DISTANCE) ||
+        bot->IsWithinLOSInMap(wo, LINEOFSIGHT_CHECK_VMAP, VMAP::ModelIgnoreFlags::M2));
     facts.canGather = facts.visible && loot.IsLootPossible(bot);
 
     float gatheringDistanceToUse = sPlayerbotAIConfig.gatheringDistance;
@@ -325,7 +331,12 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
     // Hostile units after the distance tests, to avoid unnecessary calculations.
     if (facts.withinReach)
     {
-        std::list<Unit*> hostiles = ai->GetAllHostileNPCNonPetUnitsAroundWO(wo, 30.0f);
+        TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");
+        bool const arrivedGatherTrip = travelTarget &&
+            travelTarget->GetStatus() == TravelStatus::TRAVEL_STATUS_WORK &&
+            GatherTravelDestination::AsNode(travelTarget->GetDestination()) != nullptr;
+        float const hostileRadius = ai::GatherHostileCheckRadius(arrivedGatherTrip, companion);
+        std::list<Unit*> hostiles = ai->GetAllHostileNPCNonPetUnitsAroundWO(wo, hostileRadius);
         Unit* blocker = nullptr;
         if (companion)
         {

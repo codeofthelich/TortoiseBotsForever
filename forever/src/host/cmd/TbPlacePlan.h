@@ -913,14 +913,16 @@ struct ComePlan
     bool keepCombatStayOut = false; // `stay` is dropped from the combat state (a placement)
 };
 
-inline ComePlan PlanCome(bool placed, bool disengage, bool inCombat)
+inline ComePlan PlanCome(bool placed, bool disengage, bool inCombat, bool keepCombatStay = false)
 {
     ComePlan out;
     out.stopFight = disengage;
     out.passive = disengage;
     // A run's walk, a rally and a plain `come` reset in combat exactly as before: the stay strategy's "return to stay position" must answer the pull.
     out.reset = !placed || !inCombat;
-    out.keepCombatStayOut = placed && !disengage;
+    // A placement keeps reach/LOS micro-movement by dropping combat `stay`; a combat-time walk that has no other movement
+    // strategy keeps it so the stay trigger can execute the walk mid-fight.
+    out.keepCombatStayOut = placed && !disengage && !keepCombatStay;
     return out;
 }
 

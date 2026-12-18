@@ -130,7 +130,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # ... and the release is not the give-up alone: the stand hold's routine release suspends the members too (tankReleased is
         # false there), so StandLeashFor tells which suspension it is (the roam and a sight pull free every member).
         bridge_for = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(", "\n}\n")
-        self.assertIn("l.suspendedByRelease = l.membersSuspended && (routineRelease || r.standLeashReleased);", bridge_for)
+        self.assertIn("l.suspendedByRelease = l.membersSuspended && (routineRelease || fightBackSplit || r.standLeashReleased);", bridge_for)
         self.assertIn("bool const routineRelease = holdReleased && !r.standHoldEmergency;", bridge_for)
         # the read is the support walk's own list and asks every unit but the target itself
         self.assertIn('GetValue<std::list<ObjectGuid>>("possible targets no los")',
@@ -551,13 +551,13 @@ class PullWindowWiringTest(unittest.TestCase):
         # segment, so a prefix can skip the bends the walk really takes.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
-        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,", move)
         guard = dispatch.rindex("if (supportWalkRouteGuard)\n    {\n        std::vector<WorldPosition> walkedRoute;")
         self.assertGreater(guard, dispatch.index("std::size_t const airAt"))          # after the rewrites
         point_path = dispatch.index("std::vector<G3D::Vector3> pointPath =")
         self.assertGreater(guard, point_path)
         self.assertGreater(guard, dispatch.index("bot->UpdateAllowedPositionZ(p.x, p.y, p.z);"))
-        launch = dispatch.index("mm.MovePoint(path.back().GetMapId(), pointPath.back().x")
+        launch = dispatch.index("mm.Add(new DispatchedPathPointGenerator(path.back().GetMapId(), pointPath.back().x")
         self.assertLess(guard, launch)
         self.assertLess(guard, dispatch.index("init.MovebyPath(pointPath);"))
         block = dispatch[guard:launch]
@@ -592,10 +592,10 @@ class PullWindowWiringTest(unittest.TestCase):
         # supportWalkRouteGuard, so the support-walk flag stays last and defaults off.
         header = (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text()
         self.assertIn("bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, "
-                      "bool exactRoute = false, bool supportWalkRouteGuard = false);", header)
+                      "bool exactRoute = false, bool supportWalkRouteGuard = false, bool travelDispatch = false);", header)
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         self.assertEqual(move.count("DispatchMovement("), 2)  # the definition and MoveTo2's one call
-        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,", move)
 
     def test_swim_handoff_runs_the_support_route_guard(self):
         # Codex r6: a support walk in water could hand its move to the swim hand-off, which launched its own spline (or let
@@ -678,7 +678,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_the_run_latches_the_arrival_and_resets_it_with_the_leash(self):
         self.assertIn("r.standLeashArrived = true;", RUN_POLICY)
-        self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 4)  # ResetStep, ArmStandLeash x2, StandLeashDrop
+        self.assertEqual(RUN_POLICY.count("r.standLeashArrived = false;"), 3)  # ResetStep, ClearStandLeash, ArmStandLeash
+        clear = body(RUN_POLICY, "inline void ClearStandLeash(Run& r)")
+        self.assertIn("r.standLeashArrived = false;", clear)
+        self.assertIn("ClearStandLeash(r);", body(RUN_POLICY, "inline void ArmStandLeash("))  # off-stand arm drops it
+        self.assertIn("auto drop = [&]() { ClearStandLeash(r); };", body(RUN_POLICY, "inline void StandLeashTick("))
         fn = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("l.packArrived = r.standLeashArrived;", fn)
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(")
@@ -848,7 +852,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.
         fn = body(self.MOVE, "bool MovementAction::MoveTo2(", "\n}\n")
         before = fn.index("if (!supportWalkRouteGuard && bot->IsNonMeleeSpellCast(true, false, true))")
-        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))")
+        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard,")
         after = fn.index("if (supportWalkRouteGuard && bot == mover && bot->IsNonMeleeSpellCast(true, false, true))")
         refused = fn.index("return false; // nowhere to go", dispatch)
         self.assertLess(before, dispatch)
@@ -1015,7 +1019,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
         leash = body(RUN_POLICY, "TB_RUN_FN ai::StandPullLeash StandLeashFor(const Run& r)")
         self.assertIn("bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
-        self.assertIn("routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
+        self.assertIn("routineRelease || fightBackSplit || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency)", leash)
+        self.assertIn("LosPullKeepsHold(r);", leash)
+        # dmn-full2b: only a fight-back row past the roam edge is split off the leash by an emergency release
+        self.assertIn("bool const fightBackSplit = tankFreedByEmergency && r.standLeashRoamMs > 0 && leashRow &&", leash)
         self.assertIn("bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;", leash)
         tick = body(RUN_POLICY, "inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)")
         self.assertIn("!(r.standHoldReleased && r.standHoldEmergency && r.standHoldStep == r.standLeashStep)", tick)
@@ -1057,15 +1064,12 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertLess(single.index("WalkChecked(movePosition"), single.rindex("StandLeashRouteRemember"))
 
     def test_run_code_branch_carries_no_plan_sql(self):
-        # Codex r16 high: dungeon plan rows belong to the dungeon branches (dungeon/dire_maul_north owns the Dire Maul North plan
-        # SQL). The plan branch ships the plan's own migrations test next to those rows; a run-code branch has neither, so any
-        # 2026-12 Dire Maul North SQL there is plan data that leaked out of the plan PR.
-        import glob
-        files = glob.glob(str(ROOT / "forever/sql/world/2026_12_*dire_maul_north*"))
-        plan_test = (ROOT / "forever/tools/test_plan_rows_forever.py").read_text()
-        if files and "def test_dire_maul_north_" in plan_test:
-            return   # the Dire Maul North plan branch: it owns these rows and its plan test replays them
-        self.assertEqual(files, [])
+        # Codex r16 high: dungeon plan rows belong to the dungeon branches (plan/dire_maul_north owns the Dire Maul North plan
+        # SQL). A live bundle carries them (live/plans-all) while the run-code work owns none of its own, so every Dire Maul
+        # North plan migration the tree carries is one the plan side registered in forever/sql/README.md.
+        readme = (ROOT / "forever/sql/README.md").read_text()
+        for path in sorted((ROOT / "forever/sql/world").glob("2026_12_*dire_maul_north*")):
+            self.assertIn(path.name, readme, path.name + " is plan-row SQL the run-code work does not own")
 
     def test_only_emergency_releases_keep_the_members_and_a_partial_read_never_latches(self):
         # Codex r17: the hold's cause is recorded; the timeout and the distance are routine.

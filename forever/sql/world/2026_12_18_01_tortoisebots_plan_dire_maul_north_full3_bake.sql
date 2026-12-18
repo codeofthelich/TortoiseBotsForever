@@ -7,7 +7,7 @@
 --   dmn-r19-varb-1218.sql, dmn-r20-vara-1218.sql, dmn-r21-vara-1218.sql,
 --   dmn-r22-1218.sql, then dmn-full3-b-1218-1842-fix2.sql.
 -- End state (full run 3 copy B): 194 steps, 236 unit rows, 74 pull rows; (1,27) = x 393.103
--- y 296.272 z 11.203, param 10, flags 754982912 (body pull + way clearance 10 yd); and
+-- y 296.272 z 11.203, param 10, flags 620765312 (body pull + way clearance 10 yd); and
 -- ai_boss_tactic map 429 has the Gordok Warlock 11448 kill_first row.
 -- dmn-r12 rewrites legs 1 and 3 whole; dmn-r14b rewrites leg 1 seq 47-52; dmn-r15 rewrites leg 2
 -- seq 8-10; the later files update rows in place (r18-step91's flags guard is keyed on flags = 16785408,
@@ -284,18 +284,18 @@ UPDATE `ai_dungeon_step` SET `param` = 30, `flags` = 16785408,
 UPDATE `ai_dungeon_step` SET `flags` = 620765184,
   `comment` = 'Brute 20134821 + Mage-Lords 20134841/42: body pull from T (seq 34), party at S2b (seq 33) first, tank alone to the lip and back (dmn-r17)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 35 AND `kind` = 'pull';
-UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 151003136,
+UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 16785536,
   `comment` = 'ring Brute 20201621: stand pull from Q (seq 42), no walk; lead and way clearance 22 yd (Q 22 yd from the ring) (dmn-r17)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 43 AND `kind` = 'pull';
-UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 151003136,
+UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 16785536,
   `comment` = 'ring Brute 20201619: stand pull from Q (seq 44), no walk; lead and way clearance 22 yd (Q 22 yd from the ring) (dmn-r17)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 45 AND `kind` = 'pull';
 -- from dmn-r18-varb-1218.sql
-UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 754982912,
+UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 620765312,
   `comment` = 'west edge Brute 20201615: body pull from T (seq 30), party at S2b (seq 29) first; way clearance 22 yd (dmn-r18b)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 31 AND `kind` = 'pull';
 -- from dmn-r18-step91-1218.sql
-UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 218112000,
+UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 83894400,
   `comment` = 'ledge-edge Brute 20134835: stand pull from seq 23, fight back at seq 22, clear 22 yd (dmn-91-fix-1218)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 24 AND `kind` = 'pull' AND `flags` = 16785408;
 -- from dmn-r18-step102-1218.sql
@@ -306,10 +306,10 @@ UPDATE `ai_dungeon_step` SET `radius` = 3.0,
 UPDATE `ai_dungeon_step` SET `x` = 393.067, `y` = 336.0, `z` = 2.971,
   `comment` = 'rest at ramp foot A before the Brute 20134821 formation; fight point of seq 35: 37.8 yd from its lane, 51.6 yd from the ring (dmn-r19)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 33 AND `kind` = 'rest';
-UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 754982912
+UPDATE `ai_dungeon_step` SET `param` = 22, `flags` = 620765312
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 35 AND `kind` = 'pull';
 -- from dmn-r20-vara-1218.sql
-UPDATE `ai_dungeon_step` SET `flags` = 134225920,
+UPDATE `ai_dungeon_step` SET `flags` = 8320,
   `comment` = 'pull group 10, ring Brute 20201619: stand pull from seq 44 (Q), walk allowed so a kill out of sight ends the row (dmn-r20a)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 45 AND `kind` = 'pull';
 -- from dmn-r21-vara-1218.sql
@@ -324,7 +324,7 @@ DELETE FROM `ai_boss_tactic` WHERE `map` = 429 AND `boss_entry` = 11448 AND `kin
 INSERT INTO `ai_boss_tactic` (`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `comment`) VALUES
 (429, 11448, 'kill_first', 11448, 0, 1, 0, 'Gordok Warlock 11448: engaged Warlock first; it casts from range on the healer (dmn-r22)');
 -- from dmn-full3-b-1218-1842-fix2.sql
-UPDATE `ai_dungeon_step` SET `param` = 10, `flags` = 754982912,
+UPDATE `ai_dungeon_step` SET `param` = 10, `flags` = 620765312,
   `comment` = 'east edge Brute 20201617: body pull from T (seq 26), party at S2b (seq 25) first; way clearance 10 yd, as seq 31 (dmn-full3 fix2)'
   WHERE `plan` = 'dire_maul_north' AND `leg` = 1 AND `seq` = 27 AND `kind` = 'pull';
 COMMIT;

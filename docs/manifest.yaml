@@ -132,6 +132,7 @@ nodes:
     path: play/dungeon-reference.md
     category: play
     summary: The dungeon plans the run leader uses on ForeverCore, with each plan's map and boss order, and the dungeons that have no plan yet.
+  # BEGIN generated: dungeon-guides
   - id: play-dungeons-gnomeregan
     path: play/dungeons/gnomeregan.md
     category: play
@@ -151,7 +152,7 @@ nodes:
   - id: play-dungeons-razorfen-kraul
     path: play/dungeons/razorfen-kraul.md
     category: play
-    summary: The proven Razorfen Kraul route for the run leader, with its nine legs, 107 pulls and six bosses, the level-30 full-run proof, its keys and its limits.
+    summary: The proven Razorfen Kraul route for the run leader, with its nine legs, six bosses, the level-30 full-run proof, its keys and its limits.
   - id: play-dungeons-zulfarrak
     path: play/dungeons/zulfarrak.md
     category: play
@@ -176,10 +177,19 @@ nodes:
     path: play/dungeons/maraudon-purple.md
     category: play
     summary: The proven Maraudon purple-side route for the run leader, with its six legs, 135 pulls, five bosses, the level-50 full-run proof, its keys, its known gaps and its limits.
+  - id: play-dungeons-blackfathom-deeps
+    path: play/dungeons/blackfathom-deeps.md
+    category: play
+    summary: The proven Blackfathom Deeps route for the run leader, with its seven legs, 142 pulls, five bosses, the shrine event, the level-26 full-run proof, its keys, its known gaps and its limits.
   - id: play-dungeons-dire-maul-west
     path: play/dungeons/dire-maul-west.md
     category: play
     summary: The cleared Dire Maul West route for the run leader, with its six legs, 112 pulls, five bosses, the pylon and crystal event holds, the level-60 full-run proof, its keys, its known spots and its limits.
+  - id: play-dungeons-dire-maul-north
+    path: play/dungeons/dire-maul-north.md
+    category: play
+    summary: The proven Dire Maul North route for the run leader, with its five legs, 74 pulls, four boss steps, the Guard Fengus and ledge-edge stand pulls, the level-60 full-run proof, its keys, its known pauses and its limits.
+  # END generated: dungeon-guides
   - id: play-dungeon-run-leader
     path: play/dungeon-run-leader.md
     category: play

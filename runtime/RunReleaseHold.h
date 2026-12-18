@@ -64,5 +64,15 @@ inline AutoRelease Decide(BotActivity lease, bool heldByRun, bool crewHasLivingR
     return AutoRelease::Stock;
 }
 
+// A bot whose living player master is on the same dungeon or raid map (#1272). Before, it never released on its own, so a
+// party filled for a player who cannot resurrect lay dead for good (Shadowfang Keep 2026-12-16: a paladin without
+// Redemption, four fill bots). It waits at its body only while a living group member on the map knows an out-of-combat
+// resurrection (the player or a bot healer); with none left (wipe, or nobody can) it releases and runs back to its corpse.
+// A player order (Release, Corpse run, a resurrection cast) still wins both ways.
+inline AutoRelease PlayerMasterInstanceRelease(bool livingRezzerOnMap)
+{
+    return livingRezzerOnMap ? AutoRelease::Wait : AutoRelease::Release;
+}
+
 } // namespace RunReleaseHold
 } // namespace TortoiseBots

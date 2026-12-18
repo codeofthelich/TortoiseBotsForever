@@ -42,6 +42,20 @@ static void TestParse()
     CHECK(p.verb == od::Verb::Move && p.direct);
     p = Parse(DR::WalkOrder("Mdpsa", 4.0f, 5.0f, 6.0f));
     CHECK(p.verb == od::Verb::Walk && p.bot == "Mdpsa" && p.z == 6.0f);
+    CHECK(p.stayRangeYd == 0.0f);
+    // The fight-back stand return and retreat carry a stay range (DR::WithStayRange): parsed off the end, the point unchanged.
+    p = Parse(DR::WithStayRange(DR::MoveOrder(393.3f, 320.0f, 9.9f, false), 1.09f));
+    CHECK(p.verb == od::Verb::Move && !p.direct && std::fabs(p.x - 393.3f) < 0.06f && std::fabs(p.z - 9.9f) < 0.06f &&
+        std::fabs(p.stayRangeYd - 1.09f) < 0.001f);
+    p = Parse(DR::WithStayRange(DR::WalkOrder("Prist", 393.3f, 324.0f, 8.2f), 1.09f));
+    CHECK(p.verb == od::Verb::Walk && p.bot == "Prist" && std::fabs(p.y - 324.0f) < 0.06f && std::fabs(p.stayRangeYd - 1.09f) < 0.001f);
+    CHECK(DR::WithStayRange(DR::MoveOrder(1.0f, 2.0f, 3.0f, true), 1.0f) == DR::MoveOrder(1.0f, 2.0f, 3.0f, true)); // a direct move takes none
+    CHECK(DR::WithStayRange(DR::WalkOrder("A", 1.0f, 2.0f, 3.0f), 0.0f) == DR::WalkOrder("A", 1.0f, 2.0f, 3.0f));
+    CHECK(DR::WithoutStayRange(DR::WithStayRange(DR::MoveOrder(1.0f, 2.0f, 3.0f, false), 1.0f)) == DR::MoveOrder(1.0f, 2.0f, 3.0f, false));
+    Parse("move 1.0 2.0 3.0 range 0", false);
+    Parse("move 1.0 2.0 3.0 range x", false);
+    Parse("move 1.0 2.0 3.0 direct range 1.0", false);
+    Parse("walk Prist 1.0 2.0 3.0 range -1", false);
     p = Parse("pull 12 body");
     CHECK(p.verb == od::Verb::Pull && p.handle == 12 && p.body);
     p = Parse("pull 12");
@@ -54,6 +68,10 @@ static void TestParse()
     CHECK(p.verb == od::Verb::Attack && p.bot.empty());
     p = Parse("focus 9");
     CHECK(p.verb == od::Verb::Focus && p.handle == 9);
+    CHECK(Parse("portal").verb == od::Verb::Portal);
+    CHECK(Parse("portal-gather").verb == od::Verb::Portal && Parse("portal-gather").word == "portal-gather");
+    CHECK(CodeOf("portal-gather 656243") == "invalid");
+    CHECK(CodeOf("portal 656243") == "invalid");
     CHECK(Parse("rest").verb == od::Verb::Rest);
     CHECK(Parse("REST").verb == od::Verb::Rest);
     CHECK(Parse("revive party").verb == od::Verb::ReviveParty);

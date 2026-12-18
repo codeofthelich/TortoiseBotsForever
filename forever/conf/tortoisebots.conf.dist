@@ -468,10 +468,10 @@ TortoiseBots.World.Professions = 1
 #                     restart: the node list and every node's area are read at start (about 2.5 s for the two
 #                     continents); turning it off stops the trips on reload. Each decision is logged as a
 #                     "[W7] gather-need" line.
-#        Default:     0
+#        Default:     1
 #
 
-TortoiseBots.World.GatherTrips = 0
+TortoiseBots.World.GatherTrips = 1
 
 #
 #    TortoiseBots.World.Fishing
@@ -651,6 +651,18 @@ TortoiseBots.World.PoolShareMobs.GiveUpSeconds = 600
 #
 
 TortoiseBots.World.CapitalErrands = 1
+
+#
+#    TortoiseBots.World.DuelPercent
+#        Description: Percentage of free bots that take part in bot-vs-bot duels anywhere dueling is allowed (both the
+#                     challenger and the target must be selected; each bot keeps one roll for its session). Global to
+#                     the world, independent of TortoiseBots.World.CapitalErrands. 0 disables bot-vs-bot duels, 100
+#                     lets every eligible bot duel. A real player may still challenge any bot. Clamped to 0-100; a
+#                     config reload takes effect at once.
+#        Default:     25
+#
+
+TortoiseBots.World.DuelPercent = 25
 
 #
 #    TortoiseBots.World.IsolatedMapPortalExit
@@ -908,12 +920,11 @@ TortoiseBots.Pool.CensusComposition = 1
 
 #
 #    TortoiseBots.Pool.ClientPairs
-#        Description: Create new pool characters only with a race/class pair the game client's character creation offers
-#                     (WoW Forever 1.60.1: the vanilla pairs plus human hunter, orc mage, dwarf shaman, undead paladin,
-#                     gnome priest, troll warlock and both Skyborne races). A rolled pair the client does not offer keeps
-#                     its race and takes a class the client gives it; a lineage alt keeps its class and takes a race the
-#                     client gives it. 0 allows every pair ForeverCore can create, including some no player can make
-#                     (a tauren paladin). Read by `.tb pool create`, the pool's refill and lineage alts.
+#        Description: Kept for older configurations. The pool now always creates only race/class pairs the Forever
+#                     client's character creation offers (forever/data/forever-race-class-pairs.csv: the vanilla pairs
+#                     plus human hunter, orc mage, dwarf shaman, undead paladin, gnome priest, troll warlock and both
+#                     Skyborne races), so this key no longer admits any other pair. Read by `.tb pool create`, the
+#                     pool's refill and lineage alts.
 #        Default:     0
 #
 
@@ -943,6 +954,20 @@ TortoiseBots.Pool.CensusSpec = 1
 #
 
 TortoiseBots.Pool.GearOnCreate = 1
+
+#
+#    TortoiseBots.Pool.ScatterMinLevel
+#        Description: Minimum level of a fresh pool bot moved once on its first login to a level-fitting zone
+#                     (never a capital, a custom start island, the enemy faction's home or a guarded hostile town).
+#                     Lower levels keep their race's start position, custom island starts included. The same floor gates
+#                     the later misplaced-zone repair (a bot standing in a zone ten or more levels below its own), so an
+#                     island start below it is not moved either. Clamped to 1-60.
+#                     AiPlayerbot.EnableRandomTeleports = 0 turns both moves off. Read on use, so `.reload config`
+#                     applies a new value to logins after it.
+#        Default:     10
+#
+
+TortoiseBots.Pool.ScatterMinLevel = 10
 
 #
 #    TortoiseBots.Names.Surnames
@@ -1277,6 +1302,34 @@ TortoiseBots.Run.DeepUnitYd = 5.0
 #
 
 TortoiseBots.Run.WadeDepthYd = 2.03128
+
+
+#
+#    TortoiseBots.Run.StandHoldRecallSec
+#        Description: On a stand-pull row's engaged fight, a member other than the tank that has had attackers for 3 s
+#                     while off the stand is walked back to the stand instead of letting the tank go at once, for up
+#                     to this many seconds (0-20) from its first recall walk; 0 keeps the old release. Scholomance leg
+#                     instructor_malicia step 10: the mage stood at the shaft 15.9 yd from the stand and 8.3 yd below it
+#                     under attackers, the tank left the stand and the run wiped. A member under 50% hp, a healer hit
+#                     out of the tank's heal reach and the tank under 50% hp still release at once. Re-read by
+#                     .reload config; a running run uses the new value on its next tick.
+#        Default:     0
+#
+
+TortoiseBots.Run.StandHoldRecallSec = 0
+
+#
+#    TortoiseBots.Run.StealthPassedDeadClear
+#        Description: A pull or boss row the run walked past while its pack was stealthed stays a live unpulled pack
+#                     (the held lead's target bounds refuse its camp) until the pack dies in a later fight. On, the row
+#                     leaves that set once the glue proves the pack dead: a unit of the row's entries in its camp read
+#                     dead, with no live unit of its entries in the fight, a complete combat read while the party fights,
+#                     and no other pull or boss row listing that unit's entry at that place. Off, the row stays counted
+#                     as unpulled. Re-read by .reload config; a running run uses the new value on its next tick.
+#        Default:     0
+#
+
+TortoiseBots.Run.StealthPassedDeadClear = 0
 
 #
 #    TortoiseBots.Run.EnterServerAreaTriggers

@@ -3,6 +3,7 @@
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/policy/class/BearRagePolicy.h"
 #include "playerbot/policy/class/CatStealthOpenerPolicy.h"
+#include "playerbot/policy/combat/StealthOpenerPolicy.h"
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/druid/DruidInnervateHelper.h"
@@ -535,6 +536,14 @@ namespace ai
             // and a free cat, which is in caster form out of combat, never
             // prowled at all.
             if (!ai->HasSpell("prowl"))
+            {
+                return false;
+            }
+
+            // Prowl is for an opener: a cat that knows neither Ravage nor
+            // Pounce cannot open from stealth and fights in the open instead.
+            if (!KnowsStealthOpener(StealthOpenerClass::Druid,
+                    [this](char const* spell) { return ai->HasSpell(spell); }))
             {
                 return false;
             }

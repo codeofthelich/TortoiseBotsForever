@@ -74,7 +74,7 @@ class TheRunMarksItsOwnHolds(unittest.TestCase):
         # change meets: the AI's own ChangeStrategy. The order form reaches the same place.
         ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.cpp").read_text()
         change = block(ai, "void PlayerbotAI::ChangeStrategy(", "void PlayerbotAI::PrintStrategies")
-        self.assertIn("ai::StrategyListNamesMovementMode(names)", change)
+        self.assertIn("ai::StrategyListNamesMovementMode(edit)", change)
         self.assertIn("runHoldActive_ = false;", change)
 
     def test_the_lead_hold_is_the_runs(self):

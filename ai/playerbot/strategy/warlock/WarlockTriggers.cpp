@@ -1011,7 +1011,7 @@ bool WarlockWandBlocksNukeTrigger::IsActive()
     if (keepWandForThreat)
         return false;
 
-    // Below 5% mana the "no mana" -> shoot row (WarlockStrategy) wands on purpose.
+    // Below the wand-mana threshold the "wand low mana" -> shoot row wands on purpose.
     bool const noManaRowActive = NoManaRowActive();
     if (noManaRowActive)
         return false;

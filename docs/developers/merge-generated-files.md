@@ -10,13 +10,27 @@ relates_to:
 
 # Merging CHANGELOG and Generated Files
 
-Three files in this repository are generated from source and must not be hand-merged:
+These files in this repository are generated from source and must not be hand-merged:
 
 | File | Generator |
 | :--- | :--- |
 | `docs/server/config-keys.md` | `python3 forever/tools/gen_aiplayerbot_conf.py` |
 | `forever/conf/aiplayerbot.conf.dist` | `python3 forever/tools/gen_aiplayerbot_conf.py` |
 | `runtime/DecisionCaptureFields.gen.h` | `python3 tools/gen_decision_capture.py` |
+| `docs/README.md`, `docs/manifest.yaml`, `docs/play/dungeons-and-raids.md`, `docs/play/dungeon-reference.md` | `python3 tools/gen_docs_lists.py` (from the guide front matter, `forever/data/plans/reference/*.json` and the plan SQL) |
+| `forever/data/forever-instances.csv`, `forever/docs/FOREVER-INSTANCES.md` | `forever/tools/forever_instances.py` (from the pinned core, when a checkout at that pin is present; `--check` fails when stale) |
+| `tools/observability/web/data/boss_abilities.json`, `tools/observability/web/data/trash_abilities.json` | `python3 tools/boss_data.py build` (`check` fails when stale) |
+| `tools/observability/internal/bosstactics/raids.csv` | byte copy of `data/boss/raids.csv` |
+
+The per-dungeon files are the sources for the shared lists: a guide carries its `plan`, `map`, `dungeon`, order,
+proof, level, blurbs and optional reference overrides in `docs/play/dungeons/<name>.md` front matter; a plan without a
+guide has a small JSON entry in `forever/data/plans/reference/<plan>.json`. Never edit the guide rows or the
+reference tables by hand: `python3 tools/gen_docs_lists.py --check` fails when a committed copy differs from the
+generated one, and `tools/regen-after-merge.sh` runs the generator after a merge. Each guide front matter and each
+reference JSON carries the plan's `map`, which the generator validates against the effective plan SQL map: it replays
+plan metadata updates from the plan's defining INSERT onward in its own file and later migrations in filename order,
+honors transaction boundaries, and compares guards with the column types. It reads every plan row in exporter-format
+INSERTs and fails on unreadable plan definitions or unsupported migration shapes instead of leaving a stale row.
 
 `forever/data/run-knobs-139.tsv` is **not** fully generated: its rows carry authored notes, so it merges
 normally. Only its `file:line` citations move with the code, and `tools/regen-after-merge.sh` refreshes
@@ -34,8 +48,13 @@ them with `python3 forever/tools/test_run_knobs.py --fix` and then validates the
   lines both sides edited are kept in both versions. After a merge that touched `CHANGELOG.md`, check
   it with `git diff HEAD~1 -- CHANGELOG.md` (or `sort CHANGELOG.md | uniq -d` for exact duplicates)
   and remove the extra line before you push.
-- the three generated files carry `merge=tbf-regen` — a custom driver that keeps our version and asks
+- the generated tables carry `merge=tbf-regen` — a custom driver that keeps our version and asks
   you to regenerate.
+- `docs/README.md`, `docs/manifest.yaml`, `docs/play/dungeons-and-raids.md` and
+  `docs/play/dungeon-reference.md` carry authored YAML front matter and prose around their generated rows and
+  blocks, so they use the normal merge: an authored conflict stays a conflict instead of keeping both copies
+  without reporting it. Resolve and stage the conflict, then `tools/regen-after-merge.sh` rebuilds the
+  generated blocks (the guide rows and the reference tables) from the per-dungeon front matter and plan SQL.
 
 ## One-time setup
 
@@ -62,15 +81,19 @@ half-written entry. Before committing the merge, run:
 tools/regen-after-merge.sh
 ```
 
-The script runs every generator once, then each generator's `--check` (and the run-knob table test),
-then `python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist`. Any failing
+The script runs every generator once (config, decision capture, docs lists, boss data and, when a core
+checkout at the pin is present, the instance tables), runs `python3 tools/boss_data.py check` after the boss
+data build, then each generator's `--check` (and the run-knob table test), then
+`python3 tools/verify_config_usage.py --conf forever/conf/aiplayerbot.conf.dist`. Any failing
 step exits non-zero, including the config-usage check, so a config key nothing consumes stops the
 merge like a stale generated file; the `--conf` scope makes only a key the generated config actually
 advertises fatal, because the loader still reads legacy keys that no compiled file uses and the
 generator deliberately leaves out (`docs/server/config-keys.md` lists them).
-Only when all of them pass does it stage every output (the three generated files and the refreshed
-run-knob table, which the generators read) and clear the pending list. A failure keeps the list and the
-conflict and restores the outputs the run had written, so you can fix the source and run it again from
+Only when all of them pass does it stage every output it validated (every generated file and the refreshed
+run-knob table, which the generators read) and clear the pending list; an instance table whose core
+checkout was missing is never staged automatically. A failure keeps the list and the
+conflict and restores only the outputs the run actually wrote while they still hold the bytes the
+generator wrote, so a concurrent save is never discarded and you can fix the source and run it again from
 the same state; once the outputs are staged, a later failure leaves them staged for review instead.
 
 It stages a conflicted generated file only when the pending record's ours/theirs blobs still match the
@@ -78,7 +101,7 @@ unmerged index stages. That rejects an entry left by an aborted merge, and a mod
 the same path (which never runs the driver). A generated conflict without a matching record is left
 alone and the script stops before generating, so a modify/delete conflict keeps its surviving copy
 until you resolve it by hand. Because the generators read the working tree, the script also refuses
-while any generator input has uncommitted edits (other than the three generated outputs): otherwise the
+while any generator input has uncommitted edits (other than the generated outputs): otherwise the
 checks could pass on bytes that the commit does not record. It checks the inputs again after generating,
 so an edit saved while the script ran also stops it. Stage or discard those edits first. It also refuses
 when a generated file that merged cleanly has unstaged edits, or when the driver's copy of a conflicted
@@ -89,7 +112,13 @@ only a generator input cannot pass unnoticed; in that case the changes are left 
 review, and you stage every output the script lists before committing. It also refuses when a generated
 file is deleted in the index (a modify/delete you resolved as a deletion), so the generators cannot
 recreate what you removed, and when an untracked or ignored source file sits under the generator input
-trees.
+trees (`ai`, `forever`, `runtime`, `docs/play/dungeons`, `data/boss` and `CMakeLists.txt`). When an instance
+table is conflicted and no checkout at the pinned core is available, it fails and keeps the conflict rather
+than staging our stale copy. For the mixed-content docs it compares the authored text with the accepted copy
+and the generated bytes with what the generator wrote, so an authored edit saved during a run is never staged
+or discarded: a failed run restores only the generated blocks and keeps the authored text. A save that lands
+after those checks is rejected before staging because the staging expectation is the generator output hash
+recorded immediately after generation, before validation, instead of being re-read from the worktree.
 
 With a live pending record the script stages every output; review and commit:
 
@@ -103,7 +132,12 @@ With no live record, review and stage the outputs, then commit:
 ```sh
 git status --short
 git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
-        forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h
+        forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h \
+        docs/README.md docs/manifest.yaml docs/play/dungeons-and-raids.md docs/play/dungeon-reference.md \
+        forever/data/forever-instances.csv forever/docs/FOREVER-INSTANCES.md \
+        tools/observability/web/data/boss_abilities.json \
+        tools/observability/web/data/trash_abilities.json \
+        tools/observability/internal/bosstactics/raids.csv
 git commit --no-edit
 ```
 

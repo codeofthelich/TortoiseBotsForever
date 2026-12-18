@@ -4,6 +4,7 @@
 // an orbit camera follows the agent. Two modes feed it: live (the dashboard's own poll of a serve slot) and replay (a
 // recorded run, with a timeline). The data contract is in docs/manual/developers/view3d-data-format.md; core.js
 // holds the pure model, overlay.js the HTML overlay.
+import * as SceneBuild from "./scene-build.js";
 import * as THREE from "./three.module.min.js";
 import { GLTFLoader } from "./GLTFLoader.js";
 import { clone as cloneSkeleton } from "./SkeletonUtils.js";
@@ -35,7 +36,7 @@ const VIEW_ALIASES = { overlook: "iso", top: "tactical", third: "shoulder" };
 const wantViewNorm = VIEW_ALIASES[wantViewRaw] || wantViewRaw;
 function savedPref(k, def) { try { return localStorage.getItem(k) || def; } catch (_) { return def; } }
 const initQualityPref = Core.normalizeQuality(wantQualityParam || savedPref("fa-dash3d-quality", "auto"));
-const initQuality = initQualityPref === "auto" ? "medium" : initQualityPref;
+const initQuality = initQualityPref === "auto" ? "high" : initQualityPref;
 const VALID_WALLS = ["cut", "solid", "ghost", "floor"];
 const initWalls = VALID_WALLS.includes(wantWallsParam) ? wantWallsParam : (VALID_WALLS.includes(savedPref("fa-dash3d-walls", "cut")) ? savedPref("fa-dash3d-walls", "cut") : "cut");
 const initCutH = Math.max(2, Math.min(15, parseFloat(savedPref("fa-dash3d-cutheight", "4.5")) || 4.5));
@@ -54,7 +55,7 @@ const initView = VALID_VIEWS.includes(wantViewNorm)
 const initFollowLower = wantFollowParam.toLowerCase();
 const initFollowMode = initFollowLower === "party" ? "party" : "fight";
 const state = {
-  mode: "live", agent: "", record: "", answer: null, scene: null, map: null, sceneKey: "",
+  mode: "live", agent: "", record: "", answer: null, scene: null, map: null, sceneKey: "", sceneGen: 0,
   timeline: Core.newTimeline(0), replayFrames: [], lastPoll: 0, lastFrameMs: 0, lastFrameEpochMs: 0,
   lastFrameRecvEpoch: 0, lastFrameAgeMs: 0, pollTimer: 0, liveGen: 0, lastUnits: [],
   fightEndAtMs: 0, fightEndState: "",
@@ -87,35 +88,82 @@ const state = {
   showNames: true,
   qualityPref: initQualityPref,
   quality: initQuality,
-  qualityLocked: wantQualityParam === "low" || wantQualityParam === "medium" || wantQualityParam === "high",
+  autoLevel: 0,
   bpLevels: [], bpEdgeMeshes: [], bpWalls: [], bpConnectors: null, bpLastPartyX: NaN, bpLastPartyZ: NaN,
   partyMedianY: 0,
 };
 const QUALITY_TIERS = {
   low: { label: "Low", tier: 0, shadowSize: 512, maxDpr: 1.25 },
-  medium: { label: "Med", tier: 1, shadowSize: 1024, maxDpr: 1.5 },
-  high: { label: "High", tier: 2, shadowSize: 2048, maxDpr: 2.0 },
+  medium: { label: "Med", tier: 1, shadowSize: 1024, maxDpr: 1.25 },
+  high: { label: "High", tier: 2, shadowSize: 2048, maxDpr: 1.25 },
 };
-const perfStats = { samples: [], avgMs: 16, medianMs: 16, decided: false, slowStreak: 0, frameCount: 0, lastRenderMs: 16 };
+// Keep the medium post-processing path (including outlines) when only shadows need relief.
+const autoLevels = [
+  { tier: "high", dpr: 1.25, shadow: 2048 },
+  { tier: "high", dpr: 1, shadow: 2048 },
+  { tier: "high", dpr: 0.85, shadow: 2048 },
+  { tier: "medium", dpr: 0.85, shadow: 2048 },
+  { tier: "medium", dpr: 0.85, shadow: 1024 },
+  { tier: "medium", dpr: 0.85, shadow: 512 },
+];
+const perfStats = { samples: [], avgMs: 16, frameCount: 0, lastRenderMs: 16,
+  lastActive: null, slowMs: 0, fastMs: 0 };
+let frameDirty = true, motionPending = false, animating = false;
+let idleTimer = null, rafPending = false;
+function queueFrame() {
+  if (rafPending || document.visibilityState === "hidden") return;
+  rafPending = true;
+  requestAnimationFrame(tick);
+}
+
+function invalidate() {
+  frameDirty = true;
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+    queueFrame();
+  }
+}
+
 const aoState = { worker: null, vmapBakedKey: "", floorBakedKey: "", status: "idle" };
-if (typeof Worker !== "undefined") {
-  try { aoState.worker = new Worker("ao_worker.js"); } catch (_) { aoState.worker = null; }
+// Only builds that ship the optional worker supply its URL on the module script.
+const aoWorkerURL = document.querySelector("script[data-ao-worker]")?.dataset.aoWorker;
+if (aoWorkerURL && typeof Worker !== "undefined") {
+  try { aoState.worker = new Worker(aoWorkerURL); } catch (_) { aoState.worker = null; }
 }
 const liveInterp = Core.createLiveInterpolator();
 const eventStore = Core.createEventStore(80);
 const castTimeline = Core.createCastTimeline(8);
 const fightMeterTracker = Core.createFightMeterTracker();
-const zSnapCache = new Map(); // unitId -> { x, z, y }
+const zSnapCache = new Map();
+let geometryVersion = 0, groundVersion = 0, occlusionVersion = 0;
+
+function groundChanged() {
+  invalidate();
+  geometryVersion++;
+  groundVersion++;
+  zSnapCache.clear();
+}
+
+function setRayVisible(obj, visible) {
+  if (obj.visible === visible) return;
+  obj.visible = visible;
+  invalidate();
+  geometryVersion++;
+}
 
 // ---------------------------------------------------------------- renderer, camera, lights
 
 const canvas = $("view");
+const bodyFont = getComputedStyle(document.body).fontFamily;
+let canvasRect, bossBounds;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_TIERS[state.quality].maxDpr));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.10;
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.localClippingEnabled = true;
 
@@ -168,6 +216,7 @@ const vmapGroup = new THREE.Group();    // Clay/stone dungeon/world geometry dec
 const vmapEdgeGroup = new THREE.Group();// Optional crease outlines shown only in Ghost mode
 const routeGroup = new THREE.Group();   // Live run route paths, arrows, and pins
 const terrainGroup = new THREE.Group(); // the terrain GLBs of the generated scene
+const COLLISION_LAYER = 1;
 const propGroup = new THREE.Group();    // the WMO and M2 placements on them
 const markerGroup = new THREE.Group();
 const lineGroup = new THREE.Group();
@@ -249,6 +298,11 @@ function createPostPipeline() {
     clipping: false,
     toneMapped: false,
   });
+
+  dnUnitMat.onBeforeRender = (renderer, scene, camera, geometry, object) => {
+    dnUnitMat.uniforms.uUnitTag.value = object.userData.dnTag;
+    dnUnitMat.uniformsNeedUpdate = true;
+  };
 
   const baseVert = `
     varying vec2 vUv;
@@ -532,26 +586,27 @@ function createPostPipeline() {
     const floorClipOnly = state.look === "model" ? [vmapClip] : [];
 
     // Swap vmap/floor/arena meshes onto dnClippedMat, skipping ghost walls so translucent glass isn't outlined.
-    for (const m of state.vmapMeshes) {
-      if (!m.visible || isGhost) { savedMats.push([m, m.material, m.visible]); m.visible = false; continue; }
-      savedMats.push([m, m.material, m.visible]);
-      m.material = dnClippedMat;
+    if (vmapGroup.visible) for (const m of state.vmapMeshes) {
+      if (!m.visible || !m.layers.test(camera.layers)) continue;
+      savedMats.push(m, m.material, true);
+      if (isGhost) m.visible = false;
+      else m.material = dnClippedMat;
     }
-    for (const m of state.modelFloorMeshes) {
+    if (modelFloorGroup.visible) for (const m of state.modelFloorMeshes) {
       if (!m.visible) continue;
-      savedMats.push([m, m.material, true]);
+      savedMats.push(m, m.material, true);
       dnClippedMat.clippingPlanes = floorClipOnly;
       m.material = dnClippedMat;
     }
     for (const m of state.navTiles.values()) {
       if (!m.visible) continue;
-      savedMats.push([m, m.material, true]);
+      savedMats.push(m, m.material, true);
       m.material = dnClippedMat;
     }
     if (demoArenaGroup) {
       demoArenaGroup.traverse((o) => {
         if (!o.isMesh || !o.visible) return;
-        savedMats.push([o, o.material, true]);
+        savedMats.push(o, o.material, true);
         o.material = dnClippedMat;
       });
     }
@@ -559,28 +614,27 @@ function createPostPipeline() {
     // Tag living/falling unit silhouettes uniquely so neighbors separate with a crisp 1-2 px outline.
     let unitIdx = 1;
     for (const rec of markers.values()) {
-      savedMats.push([rec.ring.group, null, rec.ring.group.visible]);
+      savedMats.push(rec.ring.group, null, rec.ring.group.visible);
       rec.ring.group.visible = false;
-      savedMats.push([rec.occGroup, null, rec.occGroup.visible]);
+      savedMats.push(rec.occGroup, null, rec.occGroup.visible);
       rec.occGroup.visible = false;
-      savedMats.push([rec.castDisc, null, rec.castDisc.visible]);
+      savedMats.push(rec.castDisc, null, rec.castDisc.visible);
       rec.castDisc.visible = false;
-      if (rec.totemPulse) { savedMats.push([rec.totemPulse, null, rec.totemPulse.visible]); rec.totemPulse.visible = false; }
+      if (rec.totemPulse) { savedMats.push(rec.totemPulse, null, rec.totemPulse.visible); rec.totemPulse.visible = false; }
 
       const tag = 0.55 + ((unitIdx++ % 40) * 0.01);
       const figRoot = rec.mini && rec.mini.visible ? rec.mini : rec.fig;
-      figRoot.traverse((o) => {
-        if (!o.isMesh || !o.visible) return;
-        savedMats.push([o, o.material, true]);
-        const mat = dnUnitMat.clone();
-        mat.uniforms.uUnitTag.value = tag;
-        o.material = mat;
-        o.userData._tmpDnMat = mat;
+      figRoot.traverseVisible((o) => {
+        if (!o.isMesh || o === rec.tomb) return;
+        savedMats.push(o, o.material, true);
+        o.userData.dnTag = tag;
+        o.material = dnUnitMat;
       });
       if (rec.tomb && rec.tomb.visible) {
         rec.tomb.traverse((o) => {
           if (!o.isMesh || !o.visible) return;
-          savedMats.push([o, o.material, true]);
+          savedMats.push(o, o.material, true);
+          o.userData.dnTag = 0.6;
           o.material = dnUnitMat;
         });
       }
@@ -597,12 +651,8 @@ function createPostPipeline() {
     scene.background = oldBg;
     scene.fog = oldFog;
 
-    for (let i = 0; i < savedMats.length; i++) {
-      const [obj, mat, vis] = savedMats[i];
-      if (obj.userData && obj.userData._tmpDnMat) {
-        obj.userData._tmpDnMat.dispose();
-        delete obj.userData._tmpDnMat;
-      }
+    for (let i = 0; i < savedMats.length; i += 3) {
+      const obj = savedMats[i], mat = savedMats[i + 1], vis = savedMats[i + 2];
       if (mat !== null) obj.material = mat;
       obj.visible = vis;
     }
@@ -612,8 +662,6 @@ function createPostPipeline() {
 
   function renderFrame() {
     const q = state.quality;
-    const w = canvas.clientWidth || 640, h = canvas.clientHeight || 400;
-    resizeTargets(w, h, q);
 
     // 1) World scene pass into linear HDR render target (MSAA on Med/High, 0 samples on Low)
     renderer.setRenderTarget(colorTarget);
@@ -692,29 +740,82 @@ function createPostPipeline() {
 
 const postPipeline = createPostPipeline();
 
-function applyQualityTier(q, isAutoResult) {
-  const tier = QUALITY_TIERS[q] ? q : "medium";
+function applyQualityTier(pref, level = 0) {
+  state.qualityPref = pref;
+  state.autoLevel = level;
+  const auto = pref === "auto" ? autoLevels[level] : null;
+  const tier = auto ? auto.tier : pref;
   state.quality = tier;
   const cfg = QUALITY_TIERS[tier];
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
+  const shadowSize = auto ? auto.shadow : cfg.shadowSize;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, auto ? auto.dpr : cfg.maxDpr));
   archUniforms.uQualityTier.value = cfg.tier;
-  if (sun.shadow.mapSize.width !== cfg.shadowSize) {
-    sun.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
+  if (sun.shadow.mapSize.width !== shadowSize) {
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    renderer.shadowMap.needsUpdate = true;
   }
+  const label = auto && shadowSize === 512 ? "Low" : cfg.label;
   const qa = $("qualityActive");
-  if (qa) qa.textContent = cfg.label + (state.qualityPref === "auto" ? (isAutoResult ? " (Auto)" : " (Cal)") : "");
+  if (qa) {
+    qa.textContent = auto ? "Auto (" + label + ")" : label;
+    qa.title = "DPR " + renderer.getPixelRatio() + " · " + shadowSize + " px shadows";
+  }
+  const select = $("quality");
+  if (select) {
+    select.value = pref;
+    if (select.options) select.options[0].textContent = auto ? "Auto (" + label + ")" : "Auto";
+  }
+  perfStats.samples.length = 0;
+  perfStats.slowMs = perfStats.fastMs = 0;
+  perfStats.lastActive = null;
   resize();
 }
 
+function sampleFrame(now, renderMs, active) {
+  const stats = perfStats;
+  stats.lastRenderMs = renderMs;
+  const elapsed = stats.lastActive === null ? 0 : now - stats.lastActive;
+  stats.lastActive = active ? now : null;
+  if (!active || elapsed <= 0 || elapsed > 350 || renderMs > 350) {
+    stats.slowMs = stats.fastMs = 0;
+    return;
+  }
+  // rAF also catches GPU backpressure. A normal 60 Hz vsync wait is not render work.
+  const ms = elapsed > 21 ? Math.max(renderMs, elapsed) : renderMs;
+  const samples = stats.samples;
+  samples.push(ms);
+  if (samples.length > 24) samples.shift();
+  let sum = 0;
+  for (const t of samples) sum += t;
+  stats.avgMs = sum / samples.length;
+  if (state.qualityPref !== "auto") return;
+  stats.slowMs = stats.avgMs > 22 ? stats.slowMs + elapsed : 0;
+  stats.fastMs = stats.avgMs < 12 ? stats.fastMs + elapsed : 0;
+  const direction = stats.slowMs >= 2000 ? 1 : stats.fastMs >= 10000 ? -1 : 0;
+  if (!direction) return;
+  const dpr = window.devicePixelRatio || 1;
+  const current = autoLevels[state.autoLevel];
+  for (let i = state.autoLevel + direction; autoLevels[i]; i += direction) {
+    const next = autoLevels[i];
+    if (next.tier !== current.tier || next.shadow !== current.shadow ||
+        Math.min(dpr, current.dpr) !== Math.min(dpr, next.dpr)) {
+      applyQualityTier("auto", i);
+      break;
+    }
+  }
+}
+
 function resize() {
-  const w = canvas.clientWidth || 640, h = canvas.clientHeight || 400;
+  invalidate();
+  canvasRect = canvas.getBoundingClientRect();
+  bossBounds = bossPanel.getBoundingClientRect();
+  const w = Math.round(canvasRect.width) || 640, h = Math.round(canvasRect.height) || 400;
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   postPipeline.resize(w, h, state.quality);
 }
-window.addEventListener("resize", resize);
 
 // ---------------------------------------------------------------- orbit controls (mouse and touch)
 
@@ -736,9 +837,10 @@ canvas.addEventListener("pointerleave", () => {
 canvas.addEventListener("pointermove", (e) => {
   if (!drag) {
     const id = unitAt(e) || "";
-    if (id !== state.hover) { state.hover = id; updateLabels(); }
+    if (id !== state.hover) { invalidate(); state.hover = id; updateLabels(); }
     return;
   }
+  invalidate();
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.x = e.clientX;
   drag.y = e.clientY;
@@ -752,8 +854,9 @@ canvas.addEventListener("pointermove", (e) => {
   } else {
     // Right button pans focus over the ground cleanly in Free mode.
     const k = cam.radius * 0.0016;
-    state.focus.x -= Math.cos(cam.theta) * dx * k + Math.sin(cam.theta) * dy * k;
-    state.focus.z += Math.sin(cam.theta) * dx * k - Math.cos(cam.theta) * dy * k;
+    const sin = Math.sin(cam.theta), cos = Math.cos(cam.theta);
+    state.focus.x -= (sin * dx + cos * dy) * k;
+    state.focus.z += (cos * dx - sin * dy) * k;
     cam.target.x = state.focus.x;
     cam.target.z = state.focus.z;
     state.focusSet = true;
@@ -766,7 +869,7 @@ canvas.addEventListener("wheel", (e) => {
   const factor = 1 + step * 0.12;
   if (state.camPreset === "tactical" || state.camPreset === "iso") {
     if (state.followMode === "unit") {
-      cam.radius = Math.max(8, Math.min(90, cam.radius * factor));
+      state.zoomMult = Math.max(8 / 24, Math.min(90 / 24, state.zoomMult * factor));
     } else {
       state.zoomMult = Math.max(0.45, Math.min(3.2, state.zoomMult * factor));
     }
@@ -782,12 +885,14 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 // Keyboard: 1-4 Perspectives (Tactical/Iso/Shoulder/Free), F Fight, Esc back to Fight, B boss, Tab unit, W walls, Space pause.
 function togglePause() {
   if (state.mode === "replay") {
+    if (!state.replayFrames.length) return;
     state.timeline = Core.playPause(state.timeline);
     $("play").textContent = state.timeline.playing ? "Pause" : "Play";
     state.paused = !state.timeline.playing;
   } else {
     state.paused = !state.paused;
   }
+  updateStatusPill();
 }
 
 window.addEventListener("keydown", (e) => {
@@ -801,6 +906,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "Space" || e.key === " ") {
     e.preventDefault();
+    if (e.repeat) return;
     togglePause();
     return;
   }
@@ -835,7 +941,7 @@ window.addEventListener("keydown", (e) => {
     stepElevationBy(-1);
     return;
   }
-  if (k === "w") {
+  if (k === "w" && state.camPreset !== "free") {
     const cur = VALID_WALLS.indexOf(state.walls);
     setWallsMode(VALID_WALLS[(cur + 1) % VALID_WALLS.length]);
     return;
@@ -850,8 +956,7 @@ window.addEventListener("blur", () => state.keys.clear());
 
 // ---------------------------------------------------------------- tiles & extruded dungeon walls
 
-const heightLow = new THREE.Color(0x25334e), heightMid = new THREE.Color(0x3a4b6c), heightHigh = new THREE.Color(0x7c715b);
-const slopeWarm = new THREE.Color(0x9a7f52);
+
 
 let floorContourTexture = null;
 function floorContourMap() {
@@ -935,40 +1040,26 @@ const BP_EDGE_FAINT = new THREE.Color(0x274772);
 const BP_EDGE_GOLD = new THREE.Color(0xfbbf24);
 
 function clearNavTiles() {
-  for (const mesh of state.navTiles.values()) {
-    tileGroup.remove(mesh);
-    mesh.geometry.dispose();
-    mesh.material.dispose();
-  }
+  restoreAllFades();
+  groundChanged();
+  detachLayer(tileGroup, false);
+  detachLayer(wallGroup, false);
+  detachLayer(bpGroup, false);
+  detachLayer(modelFloorGroup, true);
+  if (state.modelFloorEdges) state.modelFloorEdges.material.dispose();
   state.navTiles.clear();
-  for (const w of state.navWalls) {
-    wallGroup.remove(w);
-    w.geometry.dispose();
-    w.material.dispose();
-  }
   state.navWalls = [];
-  for (const m of state.bpLevels) { bpGroup.remove(m); m.geometry.dispose(); m.material.dispose(); }
   state.bpLevels = [];
-  for (const m of state.bpEdgeMeshes) { bpGroup.remove(m); m.geometry.dispose(); m.material.dispose(); }
-  state.bpEdgeMeshes = [];
-  for (const m of state.bpWalls) { bpGroup.remove(m); m.geometry.dispose(); m.material.dispose(); }
   state.bpWalls = [];
-  for (const m of state.modelFloorMeshes) { modelFloorGroup.remove(m); m.geometry.dispose(); }
+  state.bpEdgeMeshes = [];
   state.modelFloorMeshes = [];
-  if (state.modelFloorEdges) {
-    modelFloorGroup.remove(state.modelFloorEdges);
-    state.modelFloorEdges.geometry.dispose();
-    state.modelFloorEdges.material.dispose();
-    state.modelFloorEdges = null;
-  }
-  if (state.bpConnectors) { bpGroup.remove(state.bpConnectors); state.bpConnectors.geometry.dispose(); state.bpConnectors.material.dispose(); state.bpConnectors = null; }
+  state.modelFloorEdges = state.bpConnectors = null;
   state.bpLastPartyX = NaN;
   state.bpLastPartyZ = NaN;
   state.navElev = null;
   state.navSceneRef = null;
   state.elevLocalX = NaN;
   state.elevLocalZ = NaN;
-  zSnapCache.clear();
 }
 
 function injectStoneBandDim(mat) {
@@ -992,344 +1083,306 @@ function injectStoneBandDim(mat) {
   };
 }
 
-function distToSeg2D(px, pz, x0, z0, x1, z1) {
-  const dx = x1 - x0, dz = z1 - z0;
-  const l2 = dx * dx + dz * dz;
-  if (l2 < 1e-6) return Math.hypot(px - x0, pz - z0);
-  const t = Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / l2));
-  return Math.hypot(px - (x0 + t * dx), pz - (z0 + t * dz));
+// Assemble a detached layer so raycasts and rendering never see a half-installed map.
+function newLayer() {
+  return { navTiles: new Map(), modelFloorMeshes: [], navWalls: [], bpLevels: [], bpWalls: [], bpEdgeMeshes: [],
+    vmapMeshes: [], vmapEdges: [], groups: new Map() };
 }
 
-function buildNavWalls(edges) {
-  if (!edges.length) return;
-  // Spatial chunking (12 yd cells) so fadeOccluders only fades walls between the camera and the party.
-  const chunks = new Map();
-  const CELL = 12;
-  for (const e of edges) {
-    const mx = (e.x0 + e.x1) * 0.5, mz = (e.z0 + e.z1) * 0.5;
-    const key = Math.floor(mx / CELL) + ":" + Math.floor(mz / CELL);
-    let arr = chunks.get(key);
-    if (!arr) { arr = []; chunks.set(key, arr); }
-    arr.push(e);
+function addPart(layer, part) {
+  const geo = new THREE.BufferGeometry();
+  for (const name of ["position", "normal", "uv", "color", "aAO"]) {
+    if (part[name]) geo.setAttribute(name, new THREE.BufferAttribute(part[name], name === "uv" ? 2 : name === "aAO" ? 1 : 3));
   }
-  const WALL_H = 2.0;
-  const tex = wallGradientMap();
-  for (const [key, list] of chunks) {
-    const pos = new Float32Array(list.length * 18);
-    const uv = new Float32Array(list.length * 12);
-    let pi = 0, ui = 0, sx = 0, sz = 0;
-    for (const e of list) {
-      sx += (e.x0 + e.x1) * 0.5;
-      sz += (e.z0 + e.z1) * 0.5;
-      const y0Top = e.y0 + WALL_H, y1Top = e.y1 + WALL_H;
-      pos[pi++] = e.x0; pos[pi++] = e.y0; pos[pi++] = e.z0;
-      pos[pi++] = e.x1; pos[pi++] = e.y1; pos[pi++] = e.z1;
-      pos[pi++] = e.x1; pos[pi++] = y1Top; pos[pi++] = e.z1;
-      pos[pi++] = e.x0; pos[pi++] = e.y0; pos[pi++] = e.z0;
-      pos[pi++] = e.x1; pos[pi++] = y1Top; pos[pi++] = e.z1;
-      pos[pi++] = e.x0; pos[pi++] = y0Top; pos[pi++] = e.z0;
-      uv[ui++] = 0; uv[ui++] = 0;
-      uv[ui++] = 1; uv[ui++] = 0;
-      uv[ui++] = 1; uv[ui++] = 1;
-      uv[ui++] = 0; uv[ui++] = 0;
-      uv[ui++] = 1; uv[ui++] = 1;
-      uv[ui++] = 0; uv[ui++] = 1;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.08,
+  if (part.index) geo.setIndex(new THREE.BufferAttribute(part.index, 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(part.sphere), part.sphere[3]);
+  if (part.bounds) geo.boundingBox = new THREE.Box3().setFromArray(part.bounds);
+  if (part.floorIndex) routeSurfaces.set(geo, makeRouteSurface(geo, part));
+  const { key, kind, cx, cy, cz } = part;
+  const m2 = kind === "m2";
+  let obj, parent;
+  switch (part.type) {
+    case "vmap":
+      obj = new THREE.Mesh(geo, m2 ? clayM2Mat : clayWmoMat);
+      obj.name = "vmap " + part.name;
+      obj.userData = { kind, wmo: true, vmap: true };
+      obj.receiveShadow = true;
+      layer.vmapMeshes.push(obj);
+      parent = vmapGroup;
+      break;
+    case "edge":
+      obj = new THREE.LineSegments(geo, m2 ? vmapEdgeM2Mat : vmapEdgeWmoMat);
+      obj.userData = { kind, vmapEdge: true };
+      obj.renderOrder = 2;
+      layer.vmapEdges.push(obj);
+      parent = vmapEdgeGroup;
+      break;
+    case "tile":
+      obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        vertexColors: true, map: floorContourMap(), roughness: 0.92, metalness: 0.06, side: THREE.DoubleSide,
+      }));
+      injectStoneBandDim(obj.material);
+      obj.name = "tile " + key;
+      obj.userData.key = key;
+      obj.receiveShadow = true;
+      layer.navTiles.set(key, obj);
+      parent = tileGroup;
+      break;
+    case "modelFloor":
+      obj = new THREE.Mesh(geo, modelFloorMat);
+      obj.name = "mfloor " + key;
+      obj.userData.navFloor = true;
+      obj.receiveShadow = true;
+      obj.renderOrder = 1;
+      layer.modelFloorMeshes.push(obj);
+      parent = modelFloorGroup;
+      break;
+    case "drop":
+      obj = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+        color: 0x161d2b, transparent: true, opacity: 0.85, clippingPlanes: [vmapClip],
+      }));
+      obj.renderOrder = 2;
+      layer.modelFloorEdges = obj;
+      parent = modelFloorGroup;
+      break;
+    case "wall":
+      obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        map: wallGradientMap(), transparent: true, opacity: 0.82, depthWrite: false,
+        side: THREE.DoubleSide, roughness: 0.88, metalness: 0.08,
+      }));
+      obj.name = "wall " + key;
+      obj.userData = { wmo: true, navWall: true, cx, cz };
+      obj.renderOrder = 1;
+      layer.navWalls.push(obj);
+      parent = wallGroup;
+      break;
+    case "level":
+      obj = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: 0x16396b, transparent: true, opacity: 0.42, depthWrite: true, side: THREE.DoubleSide,
+      }));
+      obj.userData = { midY: part.midY, cx, cz };
+      layer.bpLevels.push(obj);
+      parent = bpGroup;
+      break;
+    case "bpWall":
+      obj = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: 0x3b82f6, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide,
+      }));
+      obj.userData = { cx, cy, cz };
+      obj.renderOrder = 1;
+      layer.bpWalls.push(obj);
+      parent = bpGroup;
+      break;
+    case "bpEdge":
+      obj = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 }));
+      obj.userData = { cx, cy, cz, eMeta: part.eMeta };
+      obj.renderOrder = 2;
+      layer.bpEdgeMeshes.push(obj);
+      parent = bpGroup;
+      break;
+    case "connectors":
+      obj = new THREE.LineSegments(geo, new THREE.LineDashedMaterial({
+        color: 0xfbbf24, dashSize: 0.75, gapSize: 0.45, transparent: true, opacity: 0.9,
+      }));
+      obj.computeLineDistances();
+      obj.renderOrder = 3;
+      layer.bpConnectors = obj;
+      parent = bpGroup;
+      break;
+  }
+  if (!layer.groups.has(parent)) layer.groups.set(parent, new THREE.Group());
+  layer.groups.get(parent).add(obj);
+}
+
+function attachLayer(layer) {
+  for (const [parent, group] of layer.groups) parent.add(group);
+  invalidate();
+}
+
+// All loads and disposals share one frame budget, even when multiple worker replies arrive together.
+const sceneJobs = [];
+function runSceneJobs() {
+  const until = performance.now() + 3;
+  do {
+    const job = sceneJobs[0];
+    try {
+      if (!job.step()) continue;
+      job.resolve();
+    } catch (err) { job.reject(err); }
+    sceneJobs.shift();
+  } while (sceneJobs.length && performance.now() < until);
+  if (sceneJobs.length) requestAnimationFrame(runSceneJobs);
+}
+function sliceScene(step) {
+  return new Promise((resolve, reject) => {
+    if (sceneJobs.push({ step, resolve, reject }) === 1) requestAnimationFrame(runSceneJobs);
+  });
+}
+
+function detachLayer(parent, sharedMaterial) {
+  for (const group of parent.children.slice()) {
+    if (!group.isGroup) continue;
+    parent.remove(group);
+    let i = 0;
+    sliceScene(() => {
+      const obj = group.children[i++];
+      obj.geometry.dispose();
+      if (!sharedMaterial) obj.material.dispose();
+      return i >= group.children.length;
     });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.name = "wall " + key;
-    mesh.userData.wmo = true;
-    mesh.userData.navWall = true;
-    mesh.userData.cx = sx / list.length;
-    mesh.userData.cz = sz / list.length;
-    mesh.renderOrder = 1;
-    state.navWalls.push(mesh);
-    wallGroup.add(mesh);
   }
 }
 
-function buildTiles(json, url) {
+let sceneWorker, workerSerial = 0;
+const pendingBuilds = new Map();
+function getSceneWorker() {
+  if (sceneWorker !== undefined) return sceneWorker;
+  if (typeof Worker === "undefined") return null;
+  try {
+    sceneWorker = new Worker("./scene-worker.js", { type: "module" });
+    sceneWorker.onmessage = ({ data }) => {
+      const job = pendingBuilds.get(data.id);
+      if (!job) return;
+      if (!job.current()) { job.resolve(null); return; }
+      if (data.batch) { job.parts.push(...data.batch); return; }
+      if (data.error) job.reject(new Error(data.error));
+      else job.resolve(data.result);
+    };
+    sceneWorker.onerror = () => {
+      sceneWorker.terminate();
+      sceneWorker = null;
+      for (const job of pendingBuilds.values()) job.resolve(null);
+      pendingBuilds.clear();
+    };
+  } catch (_) { sceneWorker = null; }
+  return sceneWorker;
+}
+
+async function prepareMap(kind, blob, opts, current) {
+  const parts = [];
+  const worker = getSceneWorker();
+  let meta;
+  if (worker) {
+    const id = ++workerSerial;
+    try {
+      meta = await new Promise((resolve, reject) => {
+        pendingBuilds.set(id, { parts, resolve, reject, current });
+        worker.postMessage({ id, kind, blob, opts });
+      });
+    } finally { pendingBuilds.delete(id); }
+  }
+  if (!current()) return null;
+  if (meta == null) {
+    // The same builders also work in viewers where module workers are unavailable.
+    const json = JSON.parse(await blob.text());
+    if (!current()) return null;
+    if (kind === "index") return Core.normalizeIndex(json);
+    if (kind === "placements") return Core.normalizePlacements(json);
+    const input = kind === "edges" ? { source: Core.decodeVmapAnswer(json), cave: opts.cave } : json;
+    meta = SceneBuild.prepare(Core, kind, input, opts);
+  }
+  if (kind === "index" || kind === "placements") return meta;
+  const layer = newLayer(), items = meta.parts || parts;
+  let i = 0;
+  if (items.length) await sliceScene(() => {
+    if (!current()) return true;
+    addPart(layer, items[i++]);
+    return i === items.length;
+  });
+  return current() ? { layer, meta, blob, opts } : null;
+}
+
+async function fetchMap(kind, url, current) {
+  const r = await fetch(url, { cache: "default" });
+  if (!r.ok) {
+    const problem = await r.json().catch(() => null);
+    const err = new Error(problem?.message || problem?.reason || "HTTP " + r.status);
+    err.status = r.status;
+    throw err;
+  }
+  const blob = await r.blob();
+  return current() ? prepareMap(kind, blob, localElevOpts(), current) : null;
+}
+
+// The worker already sampled local floors. A moving focus can invalidate that sample in flight.
+function rememberElevationFocus(opts) {
+  if (opts) {
+    state.elevLocalX = opts.focusX;
+    state.elevLocalZ = opts.focusZ;
+  }
+}
+
+function installTiles({ layer, meta, opts }, url) {
   clearNavTiles();
-  const sc = Core.normalizeScene(json);
+  const sc = meta.info;
   state.scene = sc;
-  const span = Math.max(1, sc.high - sc.low);
-  const edges = Core.extractBoundaryEdges(sc.tiles);
-  const edgeGrid = new Map();
-  const GRID = 4;
-  for (const e of edges) {
-    const x0 = Math.floor(Math.min(e.x0, e.x1) / GRID), x1 = Math.floor(Math.max(e.x0, e.x1) / GRID);
-    const z0 = Math.floor(Math.min(e.z0, e.z1) / GRID), z1 = Math.floor(Math.max(e.z0, e.z1) / GRID);
-    for (let gx = x0; gx <= x1; gx++) {
-      for (let gz = z0; gz <= z1; gz++) {
-        const k = gx + ":" + gz;
-        let arr = edgeGrid.get(k);
-        if (!arr) { arr = []; edgeGrid.set(k, arr); }
-        arr.push(e);
-      }
-    }
-  }
-  const nearWallDist = (px, pz) => {
-    const gx = Math.floor(px / GRID), gz = Math.floor(pz / GRID);
-    let best = 4.0;
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        const arr = edgeGrid.get((gx + dx) + ":" + (gz + dz));
-        if (!arr) continue;
-        for (const e of arr) {
-          const d = distToSeg2D(px, pz, e.x0, e.z0, e.x1, e.z1);
-          if (d < best) best = d;
-        }
-      }
-    }
-    return best;
-  };
-
-  const floorTex = floorContourMap();
-  for (const t of sc.tiles) {
-    if (t.missing || !t.vertices.length || !t.indices.length) continue;
-    const n = t.vertices.length / 3;
-    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), uv = new Float32Array(n * 2);
-    for (let i = 0; i < n; i++) {
-      const p = Core.worldPos(t.vertices[i * 3], t.vertices[i * 3 + 1], t.vertices[i * 3 + 2]);
-      pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z;
-      uv[i * 2] = p.x * 0.125; uv[i * 2 + 1] = p.z * 0.125;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(t.indices);
-    geo.computeVertexNormals();
-    const norm = geo.attributes.normal;
-    const tmp = new THREE.Color();
-    for (let i = 0; i < n; i++) {
-      const k = Math.max(0, Math.min(1, (t.vertices[i * 3 + 2] - sc.low) / span));
-      if (k < 0.5) tmp.copy(heightLow).lerp(heightMid, k * 2);
-      else tmp.copy(heightMid).lerp(heightHigh, (k - 0.5) * 2);
-      const ny = Math.abs(norm.getY(i));
-      if (ny < 0.94) tmp.lerp(slopeWarm, Math.min(0.48, (0.94 - ny) * 2.2));
-      const wd = nearWallDist(pos[i * 3], pos[i * 3 + 2]);
-      const ao = 0.55 + 0.45 * Math.min(1, wd / 2.2);
-      const contour = 0.93 + 0.07 * Math.sin(pos[i * 3 + 1] * 2.4);
-      col[i * 3] = tmp.r * ao * contour;
-      col[i * 3 + 1] = tmp.g * ao * contour;
-      col[i * 3 + 2] = tmp.b * ao * contour;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    const key = Core.tileKey(t);
-    const tileMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: floorTex, roughness: 0.92, metalness: 0.06, side: THREE.DoubleSide });
-    injectStoneBandDim(tileMat);
-    const mesh = new THREE.Mesh(geo, tileMat);
-    mesh.name = "tile " + key;
-    mesh.userData.key = key;
-    mesh.receiveShadow = true;
-    state.navTiles.set(key, mesh);
-    tileGroup.add(mesh);
-
-    // Build matching opaque warm-stone floor for Model look (polygonOffset beats coinciding vmap surfaces).
-    const mCol = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const k = Math.max(0, Math.min(1, (t.vertices[i * 3 + 2] - sc.low) / span));
-      const wd = nearWallDist(pos[i * 3], pos[i * 3 + 2]);
-      const edgeDark = 0.88 + 0.12 * Math.min(1, wd / 1.4);
-      const heightShade = 0.90 + 0.10 * k;
-      tmp.setHex(0x707888).multiplyScalar(edgeDark * heightShade);
-      mCol[i * 3] = tmp.r; mCol[i * 3 + 1] = tmp.g; mCol[i * 3 + 2] = tmp.b;
-    }
-    const mGeo = geo.clone();
-    mGeo.setAttribute("color", new THREE.BufferAttribute(mCol, 3));
-    const mAO = new Float32Array(n);
-    mAO.fill(1.0);
-    mGeo.setAttribute("aAO", new THREE.BufferAttribute(mAO, 1));
-    const mMesh = new THREE.Mesh(mGeo, modelFloorMat);
-    mMesh.name = "mfloor " + key;
-    mMesh.userData.navFloor = true;
-    mMesh.receiveShadow = true;
-    mMesh.renderOrder = 1;
-    state.modelFloorMeshes.push(mMesh);
-    modelFloorGroup.add(mMesh);
-  }
+  state.navTiles = layer.navTiles;
+  state.navWalls = layer.navWalls;
+  state.modelFloorMeshes = layer.modelFloorMeshes;
+  state.modelFloorEdges = layer.modelFloorEdges;
+  state.bpLevels = layer.bpLevels;
+  state.bpWalls = layer.bpWalls;
+  state.bpEdgeMeshes = layer.bpEdgeMeshes;
+  state.bpConnectors = layer.bpConnectors;
+  attachLayer(layer);
+  bpGridPlane.position.y = sc.low - 0.65;
+  state.navSceneRef = meta.source || { tiles: meta.tiles };
+  state.navElev = meta.elevation;
+  rememberElevationFocus(opts);
   scheduleFloorAOBake(url);
-  const dropEdges = Core.mergeCollinearEdges(edges, 0.8);
-  if (dropEdges.length) {
-    const ePos = new Float32Array(dropEdges.length * 6);
-    for (let i = 0; i < dropEdges.length; i++) {
-      const e = dropEdges[i];
-      ePos[i * 6] = e.x0; ePos[i * 6 + 1] = e.y0 + 0.03; ePos[i * 6 + 2] = e.z0;
-      ePos[i * 6 + 3] = e.x1; ePos[i * 6 + 4] = e.y1 + 0.03; ePos[i * 6 + 5] = e.z1;
-    }
-    const eGeo = new THREE.BufferGeometry();
-    eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-    const eLines = new THREE.LineSegments(eGeo, new THREE.LineBasicMaterial({ color: 0x161d2b, transparent: true, opacity: 0.85, clippingPlanes: [vmapClip] }));
-    eLines.renderOrder = 2;
-    state.modelFloorEdges = eLines;
-    modelFloorGroup.add(eLines);
-  }
-  buildNavWalls(edges);
-  buildBlueprintScene(sc, edges);
-  state.navSceneRef = sc;
-  state.navElev = Core.extractElevationInfo(null, sc, localElevOpts());
   refreshElevationInfo();
   state.sceneKey = url;
   applyTileVisibility();
   if (sc.note || sc.truncated) setStatus(sc.note || "The mesh was cut to its tile or triangle budget around you.", true);
 }
 
-function buildBlueprintScene(sc, edges) {
-  const vert = Core.extractVerticalLevels(sc.tiles, 6);
-  const levels = vert.levels.length ? vert.levels : [{ index: 0, minY: sc.low, maxY: sc.high, midY: (sc.low + sc.high) * 0.5 }];
-
-  // Group walkable triangles by vertical level + 24x24 yd XZ spatial cell so plates beyond ~65 yd cull cleanly.
-  const levelChunks = new Map();
-  for (const t of sc.tiles) {
-    if (t.missing || !t.vertices.length || !t.indices.length) continue;
-    const v = t.vertices, idx = t.indices;
-    for (let i = 0; i + 2 < idx.length; i += 3) {
-      const i0 = idx[i] * 3, i1 = idx[i + 1] * 3, i2 = idx[i + 2] * 3;
-      if (i0 + 2 >= v.length || i1 + 2 >= v.length || i2 + 2 >= v.length) continue;
-      const p0 = Core.worldPos(v[i0], v[i0 + 1], v[i0 + 2]);
-      const p1 = Core.worldPos(v[i1], v[i1 + 1], v[i1 + 2]);
-      const p2 = Core.worldPos(v[i2], v[i2 + 1], v[i2 + 2]);
-      const cy = (p0.y + p1.y + p2.y) / 3;
-      const cx = (p0.x + p1.x + p2.x) / 3;
-      const cz = (p0.z + p1.z + p2.z) / 3;
-      let bestLi = 0, bestDist = Infinity;
-      for (let li = 0; li < levels.length; li++) {
-        const d = Math.abs(cy - levels[li].midY);
-        if (d < bestDist) { bestDist = d; bestLi = li; }
-      }
-      const ck = bestLi + ":" + Math.floor(cx / 24) + ":" + Math.floor(cz / 24);
-      let cell = levelChunks.get(ck);
-      if (!cell) {
-        cell = { midY: levels[bestLi].midY, arr: [], sx: 0, sz: 0, n: 0 };
-        levelChunks.set(ck, cell);
-      }
-      cell.arr.push(p0.x, p0.y + 0.015, p0.z, p1.x, p1.y + 0.015, p1.z, p2.x, p2.y + 0.015, p2.z);
-      cell.sx += cx; cell.sz += cz; cell.n++;
-    }
+let vmapInput = null;
+function installVmap({ layer, meta, blob, opts }, key) {
+  clearVmap();
+  if (!layer.vmapMeshes.length) return;
+  vmapInput = blob || meta;
+  state.vmapMeshes = layer.vmapMeshes;
+  state.vmapIsCave = meta.cave;
+  state.vmapElev = meta.elevation;
+  rememberElevationFocus(opts);
+  archUniforms.uTerrainStyle.value = meta.cave ? 1 : 0;
+  nextCaveCeilProbe = 0;
+  attachLayer(layer);
+  state.vmapKey = key || "vmap";
+  scheduleVmapAOBake(state.vmapKey);
+  refreshElevationInfo();
+  if (!state.lookManual) {
+    state.look = "model";
+    if ($("look")) $("look").value = "model";
   }
-  for (const cell of levelChunks.values()) {
-    if (!cell.arr.length) continue;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cell.arr), 3));
-    geo.computeVertexNormals();
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x16396b, transparent: true, opacity: 0.42, depthWrite: true, side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.userData.midY = cell.midY;
-    mesh.userData.cx = cell.sx / Math.max(1, cell.n);
-    mesh.userData.cz = cell.sz / Math.max(1, cell.n);
-    mesh.renderOrder = 0;
-    state.bpLevels.push(mesh);
-    bpGroup.add(mesh);
+  syncWallsUI();
+  applyLook();
+}
+
+function demoLayer(kind, input) {
+  const layer = newLayer();
+  const meta = SceneBuild.prepare(Core, kind, input, localElevOpts());
+  for (const part of meta.parts) addPart(layer, part);
+  return { layer, meta };
+}
+function buildTiles(json, url) { installTiles(demoLayer("nav", json), url); }
+function buildVmapInstances(raw, key) { installVmap(demoLayer("vmap", raw), key); }
+
+async function ensureVmapEdges() {
+  if (state.vmapEdgesBuilt || !state.vmapMeshes.length) return;
+  state.vmapEdgesBuilt = true;
+  const input = vmapInput;
+  try {
+    const result = input.source ? demoLayer("edges", input)
+      : await prepareMap("edges", input, { cave: state.vmapIsCave }, () => input === vmapInput);
+    if (!result || vmapInput !== input) return;
+    state.vmapEdges = result.layer.vmapEdges;
+    attachLayer(result.layer);
+    vmapInput = null;
+    applyModelToggle();
+  } catch (err) {
+    if (vmapInput === input) { state.vmapEdgesBuilt = false; setStatus(String(err), true); }
   }
-
-  // Merge collinear wall boundaries and drop < 1.0 yd segments, spatially chunked (24x24 yd) so >60 yd edges hide.
-  const bpEdges = Core.mergeCollinearEdges(edges, 1.0);
-  if (bpEdges.length) {
-    const WALL_H_BP = 1.15;
-    const wChunks = new Map();
-    const eChunks = new Map();
-    for (const e of bpEdges) {
-      const mx = (e.x0 + e.x1) * 0.5, my = (e.y0 + e.y1) * 0.5, mz = (e.z0 + e.z1) * 0.5;
-      const ck = Math.floor(mx / 16) + ":" + Math.floor(my / 4) + ":" + Math.floor(mz / 16);
-      let list = wChunks.get(ck);
-      if (!list) { list = []; wChunks.set(ck, list); }
-      list.push(e);
-
-      const ek = Math.floor(mx / 24) + ":" + Math.floor(my / 6) + ":" + Math.floor(mz / 24);
-      let ecell = eChunks.get(ek);
-      if (!ecell) { ecell = { list: [], sx: 0, sy: 0, sz: 0 }; eChunks.set(ek, ecell); }
-      ecell.list.push({ e, mx, my, mz });
-      ecell.sx += mx; ecell.sy += my; ecell.sz += mz;
-    }
-    for (const list of wChunks.values()) {
-      const wPos = new Float32Array(list.length * 18);
-      let wi = 0, sx = 0, sy = 0, sz = 0;
-      for (const e of list) {
-        sx += (e.x0 + e.x1) * 0.5; sy += (e.y0 + e.y1) * 0.5; sz += (e.z0 + e.z1) * 0.5;
-        const y0Top = e.y0 + WALL_H_BP, y1Top = e.y1 + WALL_H_BP;
-        wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
-        wPos[wi++] = e.x1; wPos[wi++] = e.y1; wPos[wi++] = e.z1;
-        wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
-        wPos[wi++] = e.x0; wPos[wi++] = e.y0; wPos[wi++] = e.z0;
-        wPos[wi++] = e.x1; wPos[wi++] = y1Top; wPos[wi++] = e.z1;
-        wPos[wi++] = e.x0; wPos[wi++] = y0Top; wPos[wi++] = e.z0;
-      }
-      const wGeo = new THREE.BufferGeometry();
-      wGeo.setAttribute("position", new THREE.BufferAttribute(wPos, 3));
-      const wMat = new THREE.MeshBasicMaterial({
-        color: 0x3b82f6, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide,
-      });
-      const wMesh = new THREE.Mesh(wGeo, wMat);
-      wMesh.userData.cx = sx / list.length;
-      wMesh.userData.cy = sy / list.length;
-      wMesh.userData.cz = sz / list.length;
-      wMesh.renderOrder = 1;
-      state.bpWalls.push(wMesh);
-      bpGroup.add(wMesh);
-    }
-
-    for (const ecell of eChunks.values()) {
-      const len = ecell.list.length;
-      const ePos = new Float32Array(len * 12);
-      const eCol = new Float32Array(len * 12);
-      const eMeta = [];
-      let ei = 0;
-      for (const item of ecell.list) {
-        const e = item.e;
-        const y0Top = e.y0 + WALL_H_BP, y1Top = e.y1 + WALL_H_BP;
-        ePos[ei] = e.x0; ePos[ei + 1] = e.y0 + 0.03; ePos[ei + 2] = e.z0;
-        ePos[ei + 3] = e.x1; ePos[ei + 4] = e.y1 + 0.03; ePos[ei + 5] = e.z1;
-        ePos[ei + 6] = e.x0; ePos[ei + 7] = y0Top; ePos[ei + 8] = e.z0;
-        ePos[ei + 9] = e.x1; ePos[ei + 10] = y1Top; ePos[ei + 11] = e.z1;
-        for (let k = 0; k < 4; k++) {
-          eCol[ei + k * 3] = BP_EDGE_ICE.r;
-          eCol[ei + k * 3 + 1] = BP_EDGE_ICE.g;
-          eCol[ei + k * 3 + 2] = BP_EDGE_ICE.b;
-        }
-        ei += 12;
-        eMeta.push({ mx: item.mx, mz: item.mz, my: item.my });
-      }
-      const eGeo = new THREE.BufferGeometry();
-      eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-      eGeo.setAttribute("color", new THREE.BufferAttribute(eCol, 3));
-      const eMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 });
-      const eLines = new THREE.LineSegments(eGeo, eMat);
-      eLines.userData.eMeta = eMeta;
-      eLines.userData.cx = ecell.sx / len;
-      eLines.userData.cy = ecell.sy / len;
-      eLines.userData.cz = ecell.sz / len;
-      eLines.renderOrder = 2;
-      state.bpEdgeMeshes.push(eLines);
-      bpGroup.add(eLines);
-    }
-  }
-
-  // Dashed vertical gold connectors between vertical dungeon levels at ramps/stairs
-  if (vert.connectors.length) {
-    const cPos = new Float32Array(vert.connectors.length * 6);
-    for (let i = 0; i < vert.connectors.length; i++) {
-      const c = vert.connectors[i];
-      cPos[i * 6] = c.x; cPos[i * 6 + 1] = c.y0 + 0.1; cPos[i * 6 + 2] = c.z;
-      cPos[i * 6 + 3] = c.x; cPos[i * 6 + 4] = c.y1 + 0.1; cPos[i * 6 + 5] = c.z;
-    }
-    const cGeo = new THREE.BufferGeometry();
-    cGeo.setAttribute("position", new THREE.BufferAttribute(cPos, 3));
-    const cMat = new THREE.LineDashedMaterial({ color: 0xfbbf24, dashSize: 0.75, gapSize: 0.45, transparent: true, opacity: 0.9 });
-    const cLines = new THREE.LineSegments(cGeo, cMat);
-    cLines.computeLineDistances();
-    cLines.renderOrder = 3;
-    state.bpConnectors = cLines;
-    bpGroup.add(cLines);
-  }
-  bpGridPlane.position.y = sc.low - 0.65;
 }
 
 // Shared uniforms & shader injection for Model architectural look:
@@ -1349,6 +1402,7 @@ function setupAOWorker() {
   if (!aoState.worker || aoState.worker._bound) return;
   aoState.worker._bound = true;
   aoState.worker.onmessage = (ev) => {
+    invalidate();
     const msg = ev.data;
     if (!msg) return;
     if ((msg.type === "vmapAOBatch" || msg.type === "vmapAO") && msg.key === state.vmapKey) {
@@ -1622,22 +1676,14 @@ const vmapEdgeWmoMat = new THREE.LineBasicMaterial({
 const vmapEdgeM2Mat = new THREE.LineBasicMaterial({
   color: 0x1e2636, transparent: true, opacity: 0.34, clippingPlanes: [vmapClip],
 });
-const vmapFloorLight = new THREE.Color(0x6c7484);
-const vmapWallMid = new THREE.Color(0x2e3545);
-const vmapCeilDark = new THREE.Color(0x1f2532);
-const vmapM2Light = new THREE.Color(0x68707e);
-const vmapM2Dark = new THREE.Color(0x3a4150);
+
 
 function clearVmap() {
+  groundChanged();
   restoreAllFades();
-  for (const m of state.vmapMeshes) {
-    vmapGroup.remove(m);
-    m.geometry.dispose();
-  }
-  for (const l of state.vmapEdges) {
-    vmapEdgeGroup.remove(l);
-    l.geometry.dispose();
-  }
+  vmapInput = null;
+  detachLayer(vmapGroup, true);
+  detachLayer(vmapEdgeGroup, true);
   state.vmapMeshes = [];
   state.vmapEdges = [];
   state.vmapEdgesBuilt = false;
@@ -1648,7 +1694,6 @@ function clearVmap() {
   state.elevLocalX = NaN;
   state.elevLocalZ = NaN;
   archUniforms.uTerrainStyle.value = 0.0;
-  zSnapCache.clear();
 }
 
 const caveCeilRay = new THREE.Raycaster();
@@ -1668,10 +1713,11 @@ function probeOverheadCeilingY(x, startY, z) {
   caveCeilOrigin.set(x, startY, z);
   caveCeilRay.set(caveCeilOrigin, caveCeilDir);
   caveCeilRay.far = 35;
-  const hits = caveCeilRay.intersectObjects(vmapGroup.children, true);
+  const hits = floorHits;
+  hits.length = 0;
+  caveCeilRay.intersectObjects(rayMeshes().ceilings, false, hits);
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i];
-    if (!h.object.isMesh || h.object.userData.kind === "m2") continue;
     if (h.face) {
       scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
       if (scratchFloorNorm.y > -0.35) continue;
@@ -1746,98 +1792,21 @@ function updateAutoCutHeight(now) {
   }
 }
 
-function ensureVmapEdges() {
-  if (state.vmapEdgesBuilt || !state.vmapMeshes.length) return;
-  state.vmapEdgesBuilt = true;
-  const wmoThresh = state.vmapIsCave ? 52 : 36;
-  for (const m of state.vmapMeshes) {
-    const isM2 = m.userData.kind === "m2";
-    const eGeo = new THREE.EdgesGeometry(m.geometry, isM2 ? 42 : wmoThresh);
-    const eLines = new THREE.LineSegments(eGeo, isM2 ? vmapEdgeM2Mat : vmapEdgeWmoMat);
-    eLines.userData.kind = m.userData.kind;
-    eLines.userData.vmapEdge = true;
-    eLines.renderOrder = 2;
-    eLines.frustumCulled = true;
-    vmapEdgeGroup.add(eLines);
-    state.vmapEdges.push(eLines);
-  }
-}
-
-function buildVmapInstances(raw, key) {
-  clearVmap();
-  const dec = Core.decodeVmapAnswer(raw);
-  if (!dec.instances.length) return;
-  const terrainInfo = Core.classifyVmapTerrain(dec);
-  state.vmapIsCave = !!terrainInfo.isCave;
-  archUniforms.uTerrainStyle.value = state.vmapIsCave ? 1.0 : 0.0;
-  state.vmapElev = Core.extractElevationInfo(dec, null, localElevOpts());
-  nextCaveCeilProbe = 0;
-  const tmpCol = new THREE.Color();
-  const floorCutNy = state.vmapIsCave ? 0.78 : 0.76;
-  for (const inst of dec.instances) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(inst.positions, 3));
-    geo.setIndex(new THREE.BufferAttribute(inst.indices, 1));
-    geo.computeVertexNormals();
-    const norm = geo.attributes.normal;
-    const nVert = inst.positions.length / 3;
-    const cols = new Float32Array(nVert * 3);
-    const isM2 = inst.kind === "m2";
-    for (let i = 0; i < nVert; i++) {
-      const ny = norm ? norm.getY(i) : 0;
-      if (isM2) {
-        tmpCol.copy(ny > 0.45 ? vmapM2Light : vmapM2Dark);
-      } else if (ny >= floorCutNy) {
-        tmpCol.copy(vmapFloorLight);
-      } else if (ny <= -0.35) {
-        tmpCol.copy(vmapCeilDark);
-      } else {
-        tmpCol.copy(vmapWallMid);
-      }
-      cols[i * 3] = tmpCol.r; cols[i * 3 + 1] = tmpCol.g; cols[i * 3 + 2] = tmpCol.b;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-    const vAO = new Float32Array(nVert);
-    vAO.fill(1.0);
-    geo.setAttribute("aAO", new THREE.BufferAttribute(vAO, 1));
-    geo.computeBoundingSphere();
-
-    const mesh = new THREE.Mesh(geo, isM2 ? clayM2Mat : clayWmoMat);
-    mesh.name = "vmap " + (inst.name || inst.id);
-    mesh.userData.wmo = true;
-    mesh.userData.vmap = true;
-    mesh.userData.kind = inst.kind;
-    // Only compact M2 props/pillars cast shadows; corridor WMO walls rely on vertex AO + SSAO so they never throw dark slabs over the party.
-    mesh.castShadow = isM2;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = true;
-    vmapGroup.add(mesh);
-    state.vmapMeshes.push(mesh);
-  }
-  state.vmapKey = key || "vmap";
-  scheduleVmapAOBake(state.vmapKey);
-  refreshElevationInfo();
-  if (!state.lookManual) {
-    state.look = "model";
-    if ($("look")) $("look").value = "model";
-  }
-  syncWallsUI();
-  applyLook();
-}
-
 async function loadVmap(map) {
   if (map == null || state.vmapMap === map || state.vmapGone) return;
   state.vmapMap = map;
+  const gen = state.sceneGen;
+  const current = () => gen === state.sceneGen && state.vmapMap === map;
   try {
-    const json = await getJSON(Core.vmapURL(map));
-    if (state.vmapMap !== map) return;
-    if (json && Array.isArray(json.instances) && json.instances.length) {
-      buildVmapInstances(json, "vmap:" + map);
+    const data = await fetchMap("vmap", Core.vmapURL(map), current);
+    if (!current()) return;
+    if (data?.layer.vmapMeshes.length) {
+      installVmap(data, "vmap:" + map);
     } else {
       state.vmapGone = true;
     }
   } catch (err) {
-    if (state.vmapMap !== map) return;
+    if (!current()) return;
     if (err && (err.status === 404 || err.status === 503)) state.vmapGone = true;
   }
 }
@@ -1859,8 +1828,8 @@ function applyLook() {
 // A navmesh tile is the ground where the generated scene has no terrain GLB for that cell; the overlay turns it on
 // everywhere, transparent, so the walkable surface can be read through the art.
 function applyTileVisibility() {
+  groundChanged();
   const overlay = $("walk").checked;
-  const showModels = $("models").checked;
   const shell = !!(state.index && (state.index.global || (state.index.tiles.length === 0 && state.index.wmo.length > 0)));
   const hasVmap = state.vmapMeshes.length > 0;
   const isModel = state.look === "model" && hasVmap;
@@ -1907,10 +1876,7 @@ function applyTileVisibility() {
   archUniforms.uCutLook.value = (isModel && wMode === "cut") ? 1.0 : 0.0;
   if (isGhost === false) restoreAllFades();
 
-  if (vmapGroup.visible) {
-    for (const m of state.vmapMeshes) m.visible = showModels || m.userData.kind !== "m2";
-    for (const l of state.vmapEdges) l.visible = showModels || l.userData.kind !== "m2";
-  }
+  applyModelToggle();
 
   bpGroup.visible = isBP && (showFallback || !!demoArenaGroup);
   bpGridPlane.visible = isBP;
@@ -1943,13 +1909,15 @@ async function loadScene(focus) {
   const url = Core.sceneURL(state.map, tiles);
   if (url === state.sceneKey) return;
   state.sceneKey = url;
+  const gen = state.sceneGen;
+  const current = () => gen === state.sceneGen && state.sceneKey === url;
   try {
-    const json = await getJSON(url);
-    if (state.sceneKey !== url) return; // a newer scene was asked for while this one was in flight
+    const data = await fetchMap("nav", url, current);
+    if (!current()) return;
     state.navmeshGone = false;
-    buildTiles(json, url);
+    if (data) installTiles(data, url);
   } catch (err) {
-    if (state.sceneKey !== url) return; // a newer scene was asked for while this one was in flight
+    if (!current()) return;
     state.sceneKey = "";
     state.navmeshGone = true; // no walkable mesh here: the generated art is the ground
     if (!state.index) setStatus(String(err.message || err), true);
@@ -1962,9 +1930,10 @@ const gltfLoader = new GLTFLoader(); // one manager for every file: the loader i
 
 function loadGLTF(url) {
   if (state.assetsGone) return Promise.reject(new Error("assets unavailable"));
+  const gen = state.sceneGen;
   return new Promise((resolve, reject) => {
     gltfLoader.load(url, resolve, undefined, (err) => {
-      if (err && ((err.response && err.response.status === 503) || String(err).includes("503"))) {
+      if (gen === state.sceneGen && err && (err.response?.status === 503 || String(err).includes("503"))) {
         state.assetsGone = true;
       }
       reject(err);
@@ -1988,9 +1957,10 @@ function disposeTree(obj) {
   });
 }
 
-// clearScene3D drops one map's art: the terrain tiles, the placed WMOs/M2s and the parsed files. Called on a map
-// change only; a changed tile set keeps what is still around the focus.
+// A mode switch can return to the same map while its previous requests are still in flight.
 function clearScene3D() {
+  state.sceneGen++;
+  invalidate();
   for (const key of [...state.terrain.keys()]) removeTerrain(key);
   for (const key of [...state.placed.keys()]) removePlaced(key);
   for (const p of state.models.values()) p.then((o) => { if (o) disposeTree(o); }, () => {});
@@ -2010,16 +1980,19 @@ function clearScene3D() {
 // loadScene3D asks for the map's index.json once. A map with no export (404) simply keeps the navmesh; a dashboard
 // started without --scene3d-dir (503) keeps it too and says why once.
 async function loadScene3D(map) {
-  if (map == null || state.indexMap === map || state.assetsGone) return;
+  if (map == null || state.indexMap === map) return;
   clearScene3D();
+  if (state.assetsGone) return;
   state.indexMap = map;
+  const gen = state.sceneGen;
   try {
-    const json = await getJSON(Core.indexURL(map));
-    if (state.indexMap !== map) return;
-    state.index = Core.normalizeIndex(json);
+    const index = await fetchMap("index", Core.indexURL(map), () => state.sceneGen === gen);
+    if (state.sceneGen !== gen) return;
+    state.index = index;
+    applyTileVisibility();
     refreshScene3D();
   } catch (err) {
-    if (state.indexMap !== map) return;
+    if (state.sceneGen !== gen) return;
     if (err && err.status === 503) state.assetsGone = true;
     else if (err && err.status !== 404) setStatus("Scene art: " + String(err.message || err), true);
   }
@@ -2031,7 +2004,9 @@ function refreshScene3D() {
   const selected = Core.selectTiles(state.focus.x, -state.focus.z, Core.MAX_TILES);
   const exported = Core.availableTiles(index, selected);
   const keep = new Set(exported.map(Core.tileKey));
+  const previousTerrain = state.terrain.size;
   for (const key of [...state.terrain.keys()]) if (!keep.has(key)) removeTerrain(key);
+  if (state.terrain.size !== previousTerrain) applyTileVisibility();
   for (const t of exported) {
     loadTerrain(t);
     loadPlacements(Core.tileKey(t));
@@ -2040,18 +2015,16 @@ function refreshScene3D() {
   for (const key of [...state.placed.keys()]) {
     if (key !== "global" && !keep.has(key)) removePlaced(key);
   }
-  applyTileVisibility();
-  applyModelToggle();
 }
 
 function loadTerrain(t) {
   const key = Core.tileKey(t);
   if (state.terrain.has(key) || state.terrainLoading.has(key) || state.terrainMissing.has(key)) return;
-  const map = state.map;
+  const gen = state.sceneGen;
   state.terrainLoading.add(key);
-  loadGLB(Core.terrainURL(map, t)).then((obj) => {
+  loadGLB(Core.terrainURL(state.map, t)).then((obj) => {
+    if (gen !== state.sceneGen) return disposeTree(obj);
     state.terrainLoading.delete(key);
-    if (state.indexMap !== map) return;
     obj.name = "terrain " + key;
     obj.traverse((o) => {
       if (!o.isMesh) return;
@@ -2066,8 +2039,9 @@ function loadTerrain(t) {
     state.terrain.set(key, obj);
     applyTileVisibility();
   }).catch(() => {
+    if (gen !== state.sceneGen) return;
     state.terrainLoading.delete(key);
-    if (state.indexMap === map) state.terrainMissing.add(key); // the navmesh stays for this cell
+    state.terrainMissing.add(key); // the navmesh stays for this cell
   });
 }
 
@@ -2077,6 +2051,7 @@ function removeTerrain(key) {
   terrainGroup.remove(obj);
   disposeTree(obj);
   state.terrain.delete(key);
+  groundChanged();
 }
 
 function loadPlacements(key) {
@@ -2086,21 +2061,23 @@ function loadPlacements(key) {
     return;
   }
   const map = state.map;
+  const gen = state.sceneGen;
   const url = key === "global" ? Core.globalPlacementsURL(map) : Core.placementsURL(map, Core.tileOfKey(key));
   state.placementLoading.add(key);
-  getJSON(url).then((json) => {
+  fetchMap("placements", url, () => gen === state.sceneGen).then((placements) => {
+    if (gen !== state.sceneGen) return;
     state.placementLoading.delete(key);
-    if (state.indexMap !== map) return;
-    state.placements.set(key, Core.normalizePlacements(json));
+    if (!placements) return;
+    state.placements.set(key, placements);
     placeAll(key);
   }).catch((err) => {
+    if (gen !== state.sceneGen) return;
     state.placementLoading.delete(key);
-    if (state.indexMap === map && err && err.status === 404) state.placementMissing.add(key);
+    if (err?.status === 404) state.placementMissing.add(key);
   });
 }
 
-// modelFor caches one decoded GLB per file data id: every placement of that WMO or M2 is a clone of it, so the
-// geometry and textures live once. A failed load stays cached as null (the file will not appear again mid-session).
+// The cached GLB owns the source geometry, materials and textures until the map changes.
 function modelFor(kind, fdid) {
   const key = kind + ":" + fdid;
   let p = state.models.get(key);
@@ -2112,56 +2089,249 @@ function modelFor(kind, fdid) {
   return p;
 }
 
+// Tiles share one batch per model, but can unload their placements independently.
+const m2Batches = new Map();
+const propMatrix = new THREE.Matrix4();
+const identityMatrix = new THREE.Matrix4();
+const propBox = new THREE.Box3();
+const propVertex = new THREE.Vector3();
+
+// Rotating a local bounding box can extend it past every transformed vertex.
+function expandPlacementBounds(bounds, geometry, matrix) {
+  const e = matrix.elements;
+  if (!(e[1] || e[2] || e[4] || e[6] || e[8] || e[9])) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    bounds.union(propBox.copy(geometry.boundingBox).applyMatrix4(matrix));
+    return;
+  }
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) bounds.expandByPoint(propVertex.fromBufferAttribute(pos, i).applyMatrix4(matrix));
+}
+
+function addM2(group, model, placements) {
+  const id = placements[0].fdid;
+  group.userData.m2Ids.push(id);
+  let batch = m2Batches.get(id);
+  if (!batch) {
+    const parts = [];
+    model.updateMatrixWorld(true);
+    const inverse = model.matrixWorld.clone().invert();
+    model.traverseVisible((m) => {
+      if (!m.isMesh) return;
+      parts.push({ source: m, local: new THREE.Matrix4().multiplyMatrices(inverse, m.matrixWorld), mesh: null });
+    });
+    batch = { parts, items: [] };
+    m2Batches.set(id, batch);
+  }
+  const transform = new THREE.Object3D();
+  for (const p of placements) {
+    transform.position.fromArray(p.pos);
+    transform.quaternion.fromArray(p.rot);
+    transform.scale.setScalar(p.scale);
+    transform.updateMatrix();
+    const bounds = new THREE.Box3();
+    for (const part of batch.parts) {
+      propMatrix.multiplyMatrices(transform.matrix, part.local);
+      expandPlacementBounds(bounds, part.source.geometry, propMatrix);
+    }
+    batch.items.push({ group, matrix: transform.matrix.clone(), bounds, key: placementKey("m2", bounds), range: 0 });
+  }
+  updateM2(batch, $("models").checked);
+}
+
+function dropInstances(mesh) {
+  propGroup.remove(mesh);
+  mesh.dispose();
+}
+
+// Keep casters at the front so the shadow pass can use the same buffer as the colour pass.
+function beforePropShadow() { this.count = this.userData.near; }
+function afterPropShadow() { this.count = this.userData.total; }
+
+function updateM2(batch, show, changed = false) {
+  let near = 0, total = 0;
+  for (const item of batch.items) {
+    const d = show ? item.bounds.distanceToPoint(state.focus) : Infinity;
+    const range = d <= 40 ? 2 : d <= 100 ? 1 : 0;
+    if (range !== item.range) changed = true;
+    item.range = range;
+    if (range === 2) near++;
+    if (range) total++;
+  }
+  if (!changed) return total > 0;
+  invalidate();
+  for (const part of batch.parts) {
+    let mesh = part.mesh;
+    if (total && (!mesh || mesh.instanceMatrix.count < total)) {
+      const capacity = Math.max(total, mesh ? mesh.instanceMatrix.count * 2 : 0);
+      if (mesh) dropInstances(mesh);
+      mesh = part.mesh = new THREE.InstancedMesh(part.source.geometry, part.source.material, capacity);
+      mesh.userData.kind = "m2";
+      mesh.receiveShadow = true;
+      mesh.onBeforeShadow = beforePropShadow;
+      mesh.onAfterShadow = afterPropShadow;
+      propGroup.add(mesh);
+    }
+    if (!mesh) continue;
+    let caster = 0, other = near;
+    for (const item of batch.items) {
+      if (!item.range) continue;
+      mesh.setMatrixAt(item.range === 2 ? caster++ : other++, propMatrix.multiplyMatrices(item.matrix, part.local));
+    }
+    mesh.userData.near = near;
+    mesh.userData.total = mesh.count = total;
+    mesh.visible = total > 0;
+    mesh.castShadow = near > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }
+  geometryVersion++;
+  return total > 0;
+}
+
+// The original primitives stay on the ray layer. Adjacent visible ranges with the same
+// opacity share a draw, so a single wall can still fade or disappear at a floor cut.
+const wmoBatchOf = new WeakMap();
+const dirtyWmoBatches = new Set();
+
+function markWmoRange(m) {
+  const batch = wmoBatchOf.get(m);
+  if (batch) dirtyWmoBatches.add(batch);
+}
+
+function flushWmoRanges() {
+  for (const batch of dirtyWmoBatches) updateWmoRanges(batch);
+  dirtyWmoBatches.clear();
+}
+
+function updateWmoRanges(batch) {
+  const geo = batch.mesh.geometry;
+  geo.clearGroups();
+  let start = 0, last = null;
+  for (const m of batch.parts) {
+    const count = (m.geometry.index || m.geometry.attributes.position).count;
+    let parent = m;
+    while (parent !== batch.root && parent.visible) parent = parent.parent;
+    if (parent === batch.root) {
+      const index = state.faded.has(m) ? 1 : 0;
+      if (last && last.materialIndex === index && last.start + last.count === start) last.count += count;
+      else {
+        geo.addGroup(start, count, index);
+        last = geo.groups[geo.groups.length - 1];
+      }
+    }
+    start += count;
+  }
+  batch.mesh.visible = !!last;
+}
+
+function mergeWmo(obj) {
+  const buckets = new Map();
+  obj.updateMatrixWorld(true);
+  const inverse = obj.matrixWorld.clone().invert();
+  obj.traverseVisible((m) => {
+    if (!m.isMesh || Array.isArray(m.material) || m.isSkinnedMesh || m.matrixWorld.determinant() < 0) return;
+    const attrs = m.geometry.attributes;
+    const layout = Object.keys(attrs).sort().map((key) => {
+      const a = attrs[key];
+      return [key, a.itemSize, a.normalized, a.array.constructor.name].join("/");
+    });
+    const key = [m.material.id, !!m.geometry.index, ...layout].join(":");
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(m);
+  });
+  for (const parts of buckets.values()) {
+    if (parts.length < 2) continue;
+    // A height cut should leave one continuous range even when the exporter interleaves floors.
+    parts.sort((a, b) => (a.userData.cutY ?? -Infinity) - (b.userData.cutY ?? -Infinity));
+    const geometry = mergeGeometries(parts.map((m) => {
+      propMatrix.multiplyMatrices(inverse, m.matrixWorld);
+      return propMatrix.equals(identityMatrix) ? m.geometry : m.geometry.clone().applyMatrix4(propMatrix);
+    }));
+    if (!geometry) continue;
+    const mat = parts[0].material;
+    const mesh = new THREE.Mesh(geometry, [mat, fadeMaterial(mat)]);
+    mesh.receiveShadow = true;
+    mesh.userData.mergedWmo = true;
+    const batch = { root: obj, mesh, parts };
+    for (const m of parts) {
+      m.layers.set(COLLISION_LAYER);
+      wmoBatchOf.set(m, batch);
+    }
+    obj.add(mesh);
+    updateWmoRanges(batch);
+  }
+}
+
+function placeWmo(group, model, p) {
+  const obj = model.clone(true);
+  obj.position.fromArray(p.pos);
+  obj.quaternion.fromArray(p.rot);
+  obj.scale.setScalar(p.scale);
+  obj.userData.kind = "wmo";
+  obj.updateMatrixWorld(true);
+  const bounds = new THREE.Box3();
+  obj.traverse(m => {
+    if (m.isMesh) expandPlacementBounds(bounds, m.geometry, m.matrixWorld);
+  });
+  obj.userData.bounds = bounds;
+  obj.userData.placementKey = placementKey("wmo", bounds);
+  const clipped = new Map();
+  function clipMaterial(mat) {
+    if (!clipped.has(mat)) {
+      const c = mat.clone();
+      c.clippingPlanes = [wmoClip];
+      c.clipShadows = true;
+      clipped.set(mat, c);
+    }
+    return clipped.get(mat);
+  }
+  obj.userData.clippedMaterials = clipped;
+  obj.traverse((o) => {
+    if (o.isMesh) {
+      o.userData.wmo = true;
+      o.userData.placementKey = obj.userData.placementKey;
+      o.receiveShadow = true;
+      if (o.geometry.userData.ceiling) o.visible = false;
+    }
+    if (!Array.isArray(o.userData.min) || !Array.isArray(o.userData.max)) return;
+    const cutY = p.pos[1] + (Number(o.userData.min[1]) || 0);
+    state.cutGroups.push({ group, obj: o, cutY });
+    o.traverse((m) => {
+      if (!m.isMesh) return;
+      m.userData.cutY = Math.max(m.userData.cutY ?? -Infinity, cutY);
+      if (o.userData.interior === false || m.userData.clipped) return;
+      m.userData.clipped = true;
+      m.material = Array.isArray(m.material) ? m.material.map(clipMaterial) : clipMaterial(m.material);
+    });
+  });
+  mergeWmo(obj);
+  updateWmoDistance(obj);
+  group.add(obj);
+  geometryVersion++;
+}
+
 async function placeAll(key) {
   const list = state.placements.get(key) || [];
   const group = new THREE.Group();
   group.name = "placements " + key;
+  group.userData.m2Ids = [];
   state.placed.set(key, group);
   propGroup.add(group);
+  const files = new Map();
   for (const p of list) {
-    const model = await modelFor(p.kind, p.fdid);
+    const file = p.kind + ":" + p.fdid;
+    if (!files.has(file)) files.set(file, []);
+    files.get(file).push(p);
+  }
+  for (const placements of files.values()) {
+    const { kind, fdid } = placements[0];
+    const model = await modelFor(kind, fdid);
+    if (state.placed.get(key) !== group) return;
     if (!model) continue;
-    if (state.placed.get(key) !== group) return; // the tile left the focus while its models loaded
-    const obj = model.clone(true); // the clone shares the cached geometry and materials
-    obj.position.set(p.pos[0], p.pos[1], p.pos[2]);
-    obj.quaternion.set(p.rot[0], p.rot[1], p.rot[2], p.rot[3]);
-    obj.scale.setScalar(p.scale);
-    obj.userData.kind = p.kind;
-    if (p.kind === "wmo") {
-      // The exporter tags each group node with its bounds and each primitive with whether it is a ceiling. Hide the
-      // ceilings always, and an upper floor while the focus is below it, so the top-down camera sees into the room.
-      const groups = [];
-      obj.traverse((o) => {
-        if (o.isMesh) {
-          o.userData.wmo = true;
-          o.castShadow = true;
-          o.receiveShadow = true;
-          if (o.geometry && o.geometry.userData && o.geometry.userData.ceiling) o.visible = false;
-        }
-        if (Array.isArray(o.userData.min) && Array.isArray(o.userData.max)) groups.push(o);
-      });
-      // Interior groups get the horizontal clip, so the roof above the focus never blocks the view; exterior
-      // groups (a building's outside shell) are left whole.
-      for (const g of groups) {
-        state.cutGroups.push({ obj: g, baseY: p.pos[1], minY: Number(g.userData.min[1]) || 0, interior: !!g.userData.interior });
-        if (g.userData.interior === false) continue;
-        g.traverse((m) => {
-          if (!m.isMesh || m.userData.clipped) return;
-          m.userData.clipped = true;
-          const mats = (Array.isArray(m.material) ? m.material : [m.material]).map((mat) => {
-            const c = mat.clone();
-            c.clippingPlanes = [wmoClip];
-            c.clipShadows = true;
-            c.needsUpdate = true;
-            return c;
-          });
-          m.material = Array.isArray(m.material) ? mats : mats[0];
-        });
-      }
-    } else {
-      obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    }
-    group.add(obj);
+    invalidate();
+    if (kind === "m2") addM2(group, model, placements);
+    else for (const p of placements) placeWmo(group, model, p);
   }
   applyModelToggle();
   applyCutaway();
@@ -2172,28 +2342,45 @@ async function placeAll(key) {
 function applyCutaway() {
   if (!state.cutGroups.length) return;
   const y = state.focus.y + 3;
-  for (const g of state.cutGroups) g.obj.visible = g.baseY + g.minY <= y;
+  for (const g of state.cutGroups) {
+    const visible = g.cutY <= y;
+    if (g.obj.visible === visible) continue;
+    setRayVisible(g.obj, visible);
+    g.obj.traverse(markWmoRange);
+  }
+  flushWmoRanges();
 }
 
-// fadeOccluders makes any WMO primitive between the camera and the focus almost transparent (0.15), so a wall that
+// fadeOccluders makes any WMO primitive between the camera and the focus almost transparent, so a wall that
 // survives the clip plane cannot hide the party. Meshes that leave the segment get their material back.
 const occluderRay = new THREE.Raycaster();
+occluderRay.layers.enable(COLLISION_LAYER);
 let nextOcclusion = 0;
+
+const fadeTwins = new WeakMap();
+function fadeMaterial(source) {
+  let twin = fadeTwins.get(source);
+  if (!twin) {
+    twin = source.clone();
+    twin.transparent = true;
+    twin.opacity = 0.22;
+    twin.depthWrite = false;
+    fadeTwins.set(source, twin);
+    source.addEventListener("dispose", () => twin.dispose());
+  }
+  // Material.clone copies planes by value, but the cut height moves.
+  twin.clippingPlanes = source.clippingPlanes;
+  return twin;
+}
 
 function fadeMesh(mesh) {
   if (state.faded.has(mesh)) return;
-  const arr = Array.isArray(mesh.material);
-  const orig = arr ? mesh.material.slice() : [mesh.material];
-  const faded = orig.map((m) => {
-    const c = m.clone();
-    c.transparent = true;
-    c.opacity = 0.22;
-    c.depthWrite = false;
-    c.needsUpdate = true;
-    return c;
-  });
-  state.faded.set(mesh, { orig, arr });
-  mesh.material = arr ? faded : faded[0];
+  const orig = mesh.material;
+  invalidate();
+  occlusionVersion++;
+  state.faded.set(mesh, orig);
+  markWmoRange(mesh);
+  mesh.material = Array.isArray(orig) ? orig.map(fadeMaterial) : fadeMaterial(orig);
 }
 
 function restoreFade(mesh) {
@@ -2203,18 +2390,20 @@ function restoreFade(mesh) {
   }
   const saved = state.faded.get(mesh);
   if (!saved) return;
-  const now = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  for (const m of now) m.dispose();
-  mesh.material = saved.arr ? saved.orig : saved.orig[0];
+  mesh.material = saved;
+  invalidate();
+  occlusionVersion++;
   state.faded.delete(mesh);
+  markWmoRange(mesh);
 }
 
 function restoreAllFades() {
-  for (const mesh of [...state.culled]) {
+  for (const mesh of state.culled) {
     mesh.visible = true;
     state.culled.delete(mesh);
   }
-  for (const mesh of [...state.faded.keys()]) restoreFade(mesh);
+  for (const mesh of state.faded.keys()) restoreFade(mesh);
+  flushWmoRanges();
 }
 
 const scratchDir = new THREE.Vector3();
@@ -2222,6 +2411,9 @@ const scratchN = new THREE.Vector3();
 const scratchNorth = new THREE.Vector3();
 const scratchEast = new THREE.Vector3();
 const scratchDir2 = new THREE.Vector3();
+const partyYs = [], fadeHits = [];
+const fadeSet = new Set();
+const partyProbe = new THREE.Vector3();
 
 function fadeOccluders(now) {
   if (now < nextOcclusion) return;
@@ -2231,7 +2423,7 @@ function fadeOccluders(now) {
 
   // Update dollhouse clip plane (~6 yd above party's median vertical floor) and compute party centroid
   let px = state.focus.x, py = state.focus.y - 1.5, pz = state.focus.z, pn = 0, sx = 0, sz = 0;
-  const partyYs = [];
+  partyYs.length = 0;
   for (let i = 0; i < sceneUnitsArr.length; i++) {
     const u = sceneUnitsArr[i];
     if (u.kind === "agent" || u.kind === "party") {
@@ -2263,7 +2455,11 @@ function fadeOccluders(now) {
 
     for (const m of state.bpLevels) {
       const dd = Math.hypot(m.userData.cx - px, m.userData.cz - pz);
-      m.visible = Math.abs(m.userData.midY - bpBandY) <= 5.5 && dd <= 62;
+      const visible = Math.abs(m.userData.midY - bpBandY) <= 5.5 && dd <= 62;
+      if (visible !== m.visible) {
+        m.visible = visible;
+        groundChanged();
+      }
     }
     for (const w of state.bpWalls) {
       const dh = Math.abs(w.userData.cy - bpBandY);
@@ -2297,40 +2493,36 @@ function fadeOccluders(now) {
   const isModel = state.look === "model" && state.vmapMeshes.length > 0;
   const showWalls = !isBP && !isModel && showFallback;
   for (const w of state.navWalls) {
-    if (!showWalls) { w.visible = false; continue; }
+    if (!showWalls) { setRayVisible(w, false); continue; }
     const d = Math.hypot(w.userData.cx - state.focus.x, w.userData.cz - state.focus.z);
-    w.visible = d <= 60;
+    setRayVisible(w, d <= 60);
     if (w.visible && !state.faded.has(w)) {
       w.material.opacity = d < 16 ? 0.52 : 0.78;
     }
   }
   if (state.camPreset === "free") return;
   const from = camera.position;
-  const hit = new Set();
-  const targets = [];
-  if (propGroup.visible) targets.push(propGroup);
-  if (wallGroup.visible) targets.push(wallGroup);
-  if (vmapGroup.visible && (state.walls === "cut" || state.walls === "solid")) targets.push(vmapGroup);
-  if (modelFloorGroup.visible && (state.walls === "cut" || state.walls === "solid")) targets.push(modelFloorGroup);
+  fadeSet.clear();
+  const targets = rayMeshes().fade;
   const isClip = state.look === "model" && (state.walls === "cut" || state.walls === "solid");
   if (targets.length) {
-    // Check sightline to camera focus plus up to 4 living party members so foreground walls never hide party units.
-    const probePts = [cam.target];
-    for (let i = 0; i < sceneUnitsArr.length && probePts.length < 5; i++) {
-      const u = sceneUnitsArr[i];
+    let party = null;
+    for (const u of sceneUnitsArr) {
       if (!u.dead && (u.kind === "agent" || u.kind === "party")) {
-        probePts.push(new THREE.Vector3(u.x, u.y + 1.0, u.z));
+        party = partyProbe.set(u.x, u.y + 1, u.z);
+        break;
       }
     }
-    for (let pi = 0; pi < probePts.length; pi++) {
-      const to = probePts[pi];
+    for (let pi = 0; pi < (party ? 2 : 1); pi++) {
+      const to = pi ? party : cam.target;
       scratchDir.subVectors(to, from);
       const dist = scratchDir.length();
       if (dist < 1) continue;
       occluderRay.set(from, scratchDir.divideScalar(dist));
       occluderRay.far = Math.max(0.5, dist - 0.8);
-      for (const h of occluderRay.intersectObjects(targets, true)) {
-        if (!h.object.isMesh || (!h.object.userData.wmo && !h.object.userData.navFloor) || !ancestorVisible(h.object)) continue;
+      fadeHits.length = 0;
+      occluderRay.intersectObjects(targets, false, fadeHits);
+      for (const h of fadeHits) {
         if (isClip && h.point.y > vmapClip.constant) continue;
         if (h.face) {
           scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
@@ -2338,33 +2530,91 @@ function fadeOccluders(now) {
         } else if (h.object.userData.navFloor && h.point.y <= state.cutPlaneY + 1.5) {
           continue;
         }
-        hit.add(h.object);
+        fadeSet.add(h.object);
       }
     }
   }
-  for (const mesh of [...state.culled]) if (!hit.has(mesh)) restoreFade(mesh);
-  for (const mesh of [...state.faded.keys()]) if (!hit.has(mesh)) restoreFade(mesh);
-  for (const mesh of hit) fadeMesh(mesh);
+  for (const mesh of state.culled) if (!fadeSet.has(mesh)) restoreFade(mesh);
+  for (const mesh of state.faded.keys()) if (!fadeSet.has(mesh)) restoreFade(mesh);
+  for (const mesh of fadeSet) fadeMesh(mesh);
+  flushWmoRanges();
 }
 
 function removePlaced(key) {
+  invalidate();
   const group = state.placed.get(key);
   if (!group) return;
   restoreAllFades();
+  for (const id of group.userData.m2Ids) {
+    const batch = m2Batches.get(id);
+    const kept = batch.items.filter((item) => item.group !== group);
+    if (!kept.length) {
+      for (const part of batch.parts) if (part.mesh) dropInstances(part.mesh);
+      m2Batches.delete(id);
+    } else {
+      batch.items = kept;
+      updateM2(batch, $("models").checked, true);
+    }
+  }
+  for (const obj of group.children) {
+    for (const mat of obj.userData.clippedMaterials.values()) mat.dispose();
+    for (const mesh of obj.children) if (mesh.userData.mergedWmo) mesh.geometry.dispose();
+  }
+  state.cutGroups = state.cutGroups.filter((cut) => cut.group !== group);
   propGroup.remove(group);
   state.placed.delete(key);
+  geometryVersion++;
 }
 
-// The M2 toggle hides the small models (doodads, props) and keeps the WMOs: a dungeon's walls stay, its clutter can
-// go when the machine is slow.
+function updateWmoDistance(obj) {
+  const distance = obj.userData.bounds.distanceToPoint(state.focus);
+  const cast = distance <= 40;
+  if (obj.userData.casts !== cast) {
+    invalidate();
+    obj.userData.casts = cast;
+    obj.traverse((m) => { if (m.isMesh) m.castShadow = cast; });
+  }
+  setRayVisible(obj, distance <= 100);
+}
+
+// VMAP and the export have no shared placement ID. Require the same kind and
+// world bounds to a hundredth of a yard. Prefer extra detail to a missing wall.
+function placementKey(kind, bounds) {
+  if (bounds.isEmpty()) return "";
+  const { min, max } = bounds;
+  return kind + ":" + [min.x, min.y, min.z, max.x, max.y, max.z].map(v => Math.round(v * 100)).join(",");
+}
+
 function applyModelToggle() {
   const show = $("models").checked;
-  for (const group of state.placed.values()) {
-    for (const obj of group.children) obj.visible = show || obj.userData.kind !== "m2";
+  const replacements = new Set();
+  for (const batch of m2Batches.values()) {
+    if (!updateM2(batch, show)) continue;
+    for (const item of batch.items) if (item.range) replacements.add(item.key);
   }
-  if (vmapGroup.visible) {
-    for (const m of state.vmapMeshes) m.visible = show || m.userData.kind !== "m2";
-    for (const l of state.vmapEdges) l.visible = show || l.userData.kind !== "m2";
+  for (const group of state.placed.values()) {
+    for (const obj of group.children) {
+      updateWmoDistance(obj);
+      if (obj.visible) replacements.add(obj.userData.placementKey);
+    }
+  }
+  if (!vmapGroup.visible) return;
+  for (let i = 0; i < state.vmapMeshes.length; i++) {
+    const m = state.vmapMeshes[i];
+    const m2 = m.userData.kind === "m2";
+    // One loaded placement can replace at most one collision instance.
+    const key = m.userData.placementKey ??= placementKey(m.userData.kind, propBox.setFromObject(m));
+    const proxy = !!key && replacements.delete(key);
+    const distance = m.geometry.boundingSphere.distanceToPoint(state.focus);
+    if (proxy !== m.layers.isEnabled(COLLISION_LAYER)) {
+      invalidate();
+      m.layers.set(proxy ? COLLISION_LAYER : 0);
+      geometryVersion++;
+    }
+    // Corridor walls rely on AO so they never throw dark slabs over the party.
+    m.castShadow = m2 && !proxy && distance <= 40;
+    setRayVisible(m, distance <= 100 && (!m2 || show));
+    if (state.vmapEdges[i]) state.vmapEdges[i].visible = m.visible && !proxy;
   }
 }
 
@@ -2854,7 +3104,7 @@ function labelMaterial(name, color) {
   const c = document.createElement("canvas");
   c.width = 512; c.height = 72;
   const g = c.getContext("2d");
-  g.font = "600 30px " + getComputedStyle(document.body).fontFamily;
+  g.font = "600 30px " + bodyFont;
   g.textAlign = "center";
   g.textBaseline = "middle";
   const text = name.length > 32 ? name.slice(0, 31) + "…" : name;
@@ -2911,7 +3161,8 @@ function makeRingDecal() {
   group.add(shadow, glow, mesh, ghost);
   return {
     group, mesh, ghost, glow, shadow, geom, canvas, ctx: canvas.getContext("2d"), tex, radius: 0.62,
-    normal: new THREE.Vector3(0, 1, 0), floor: null,
+    normal: new THREE.Vector3(0, 1, 0),
+    floor: { point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), offset: 0.02, target: 0.02, at: null },
     hp: -1, pw: -1, cast: -1, role: "", sel: false, fol: false, dead: false, notch: 99, color: "", boost: -1,
   };
 }
@@ -3056,22 +3307,106 @@ function drawRingDecal(rec, m, now) {
 // A downward ray finds the floor under the unit; the first visible up-facing hit is the floor (a wall is skipped).
 const floorRay = new THREE.Raycaster();
 const viewRay = new THREE.Raycaster();
+for (const ray of [viewRay, floorRay, caveCeilRay]) ray.layers.enable(COLLISION_LAYER);
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const floorBasis = new THREE.Matrix4();
 const floorOrigin = new THREE.Vector3();
 const floorDir = new THREE.Vector3(0, -1, 0);
 const scratchFloorNorm = new THREE.Vector3();
-const floorHits = [];
+const floorHits = [], viewHits = [];
+const rayLists = { floor: [], snap: [], walkable: [], terrain: [], blockers: [], collision: [], fade: [], ceilings: [] };
+const sightCandidates = [];
+let rayVersion = -1, sightVersion = -1;
+
+function addPropCollisions(batch, proxies, collision) {
+  if (!batch.items.some(item => item.range && proxies.has(item.key))) {
+    for (const part of batch.parts) if (part.mesh?.visible) collision.push(part.mesh);
+    return;
+  }
+  // A single draw can contain both matched and unmatched instances. Keep
+  // individual ray targets only for the instances without a proxy.
+  for (const item of batch.items) {
+    if (!item.range || proxies.has(item.key)) continue;
+    item.colliders ??= batch.parts.map(part => {
+      const mesh = new THREE.Mesh(part.source.geometry, part.source.material);
+      mesh.matrixWorld.multiplyMatrices(item.matrix, part.local);
+      return mesh;
+    });
+    for (const mesh of item.colliders) collision.push(mesh);
+  }
+}
+
+// Raycaster ignores visibility. Flatten once when the scene changes so a cut group
+// costs no triangle tests, even when several units probe the same room.
+function rebuildRayMeshes() {
+  const { floor, snap, walkable, terrain, collision, fade, ceilings } = rayLists;
+  for (const list of Object.values(rayLists)) list.length = 0;
+  sightCandidates.length = 0;
+  const proxies = new Set();
+  for (const m of state.navTiles.values()) walkable.push(m);
+  const solid = state.walls === "cut" || state.walls === "solid";
+  terrainGroup.traverseVisible((m) => {
+    if (m.isMesh) { floor.push(m); terrain.push(m); sightCandidates.push(m); }
+  });
+  modelFloorGroup.traverseVisible((m) => {
+    if (!m.isMesh) return;
+    floor.push(m);
+    snap.push(m);
+    if (solid) fade.push(m);
+  });
+  if (!snap.length) tileGroup.traverseVisible((m) => {
+    if (m.isMesh) { floor.push(m); snap.push(m); }
+  });
+  if (!snap.length && bpGroup.visible) {
+    for (const m of state.bpLevels) if (m.visible) snap.push(m);
+  }
+  vmapGroup.traverseVisible((m) => {
+    if (!m.isMesh) return;
+    if (m.userData.kind !== "m2") {
+      ceilings.push(m);
+      floor.push(m);
+    }
+    if (!solid) return;
+    if (!m.layers.test(camera.layers)) {
+      proxies.add(m.userData.placementKey);
+      collision.push(m);
+    } else { sightCandidates.push(m); fade.push(m); }
+  });
+  wallGroup.traverseVisible((m) => {
+    if (m.isMesh) { sightCandidates.push(m); fade.push(m); }
+  });
+  for (const m of sightCandidates) collision.push(m);
+  propGroup.traverseVisible((m) => {
+    if (!m.isMesh || m.userData.mergedWmo) return;
+    sightCandidates.push(m);
+    if (!m.isInstancedMesh && !proxies.has(m.userData.placementKey)) collision.push(m);
+    if (m.userData.wmo) fade.push(m);
+  });
+  if (propGroup.visible) for (const batch of m2Batches.values()) addPropCollisions(batch, proxies, collision);
+}
+
+function rayMeshes() {
+  if (rayVersion !== geometryVersion) {
+    rebuildRayMeshes();
+    rayVersion = geometryVersion;
+    sightVersion = -1;
+  }
+  if (sightVersion !== occlusionVersion) {
+    rayLists.blockers.length = 0;
+    for (const mesh of sightCandidates) if (!state.faded.has(mesh)) rayLists.blockers.push(mesh);
+    sightVersion = occlusionVersion;
+  }
+  return rayLists;
+}
 
 function floorAt(x, y, z, outPoint, outNormal) {
   floorOrigin.set(x, y + 0.65, z);
   floorRay.set(floorOrigin, floorDir);
   floorRay.far = 4.5;
   floorHits.length = 0;
-  floorRay.intersectObjects([terrainGroup, modelFloorGroup, vmapGroup, tileGroup], true, floorHits);
+  floorRay.intersectObjects(rayMeshes().floor, false, floorHits);
   for (let i = 0; i < floorHits.length; i++) {
     const h = floorHits[i];
-    if (!ancestorVisible(h.object)) continue;
     if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
     else scratchFloorNorm.copy(WORLD_UP);
     // Skip M2 doodads/props (barrels, crates, tables) and elevated ledges > 0.40 yd above unit feet so rings stay flat on floors.
@@ -3088,13 +3423,7 @@ function floorAt(x, y, z, outPoint, outNormal) {
 // Ground snap for units with z_approx: true. Snaps onto loaded navmesh nearest the party's current floor Y
 // so approximate hostiles never float in upper rooms or open air.
 const SNAP_PROBES = [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]];
-function snapUnitY(m) {
-  const targets = tileGroup.children.length ? tileGroup.children : modelFloorGroup.children;
-  if (!m || !m.z_approx) return m ? m.y : 0;
-  const partyRefY = state.cutPlaneInit ? state.cutPlaneY : (state.partyMedianY || m.y);
-  if (!targets.length) return partyRefY;
-  const c = zSnapCache.get(m.id);
-  if (c && Math.hypot(m.x - c.x, m.z - c.z) <= 0.4 && Math.abs((c.refY || 0) - partyRefY) <= 1.5) return c.y;
+function probeUnitFloor(m, partyRefY, targets) {
   let bestY = NaN, bestDist = Infinity;
   for (let pi = 0; pi < SNAP_PROBES.length; pi++) {
     const px = m.x + SNAP_PROBES[pi][0], pz = m.z + SNAP_PROBES[pi][1];
@@ -3102,7 +3431,7 @@ function snapUnitY(m) {
     floorRay.set(floorOrigin, floorDir);
     floorRay.far = 64;
     floorHits.length = 0;
-    floorRay.intersectObjects(targets, true, floorHits);
+    floorRay.intersectObjects(targets, false, floorHits);
     for (let i = 0; i < floorHits.length; i++) {
       const h = floorHits[i];
       if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
@@ -3113,46 +3442,66 @@ function snapUnitY(m) {
     }
     if (Number.isFinite(bestY)) break;
   }
+  return bestY;
+}
+
+function snapUnitY(m) {
+  if (!m || !m.z_approx) return m ? m.y : 0;
+  const { walkable, snap, terrain } = rayMeshes();
+  const targets = walkable.length ? walkable : snap;
+  const partyRefY = state.cutPlaneInit ? state.cutPlaneY : (state.partyMedianY || m.y);
+  if (!targets.length && !terrain.length) return partyRefY;
+  const c = zSnapCache.get(m.id);
+  if (c && Math.hypot(m.x - c.x, m.z - c.z) <= 0.4 && Math.abs((c.refY || 0) - partyRefY) <= 1.5) return c.y;
+  let bestY = targets.length ? probeUnitFloor(m, partyRefY, targets) : NaN;
+  if (!Number.isFinite(bestY) && terrain.length) bestY = probeUnitFloor(m, partyRefY, terrain);
   const snappedY = Number.isFinite(bestY) ? bestY : partyRefY;
   if (c) { c.x = m.x; c.z = m.z; c.y = snappedY; c.refY = partyRefY; }
   else zSnapCache.set(m.id, { x: m.x, z: m.z, y: snappedY, refY: partyRefY });
   return snappedY;
 }
 
-// placeRing puts the decal in the floor plane at the unit's feet: the floor hit gives the point and normal, the model
-// footprint gives the radius. The ray is throttled: a unit that stands still costs four rays a second.
-function placeRing(rec, m, now) {
-  const p = rec.ring;
-  const ox = m.x + rec.vis.x + (rec.sepX || 0), oz = m.z + rec.vis.z + (rec.sepZ || 0);
-  const moved = !rec.floorRefValid || Math.abs(ox - rec.floorRefX) + Math.abs(oz - rec.floorRefZ) > 0.15;
-  if (now >= (rec.nextFloor || 0) && (moved || now >= (rec.lastFloor || 0) + 1000)) {
-    rec.nextFloor = now + 300;
-    rec.lastFloor = now;
-    rec.floorRefValid = true;
-    rec.floorRefX = ox;
-    rec.floorRefZ = oz;
-    if (!p.floor) p.floor = { point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0) };
-    floorAt(ox, m.y, oz, p.floor.point, p.floor.normal);
-    p.normal.copy(p.floor.normal);
+// Only the floor correction is sampled. Caching an absolute hit would pin the decal
+// in place between probes, even as the model moves up a ramp.
+function placeRing(rec, now, index) {
+  const p = rec.ring, fl = p.floor;
+  const pos = rec.group.position;
+  const blend = fl.at == null ? 1 : 1 - Math.exp(-(now - fl.at) / 75);
+  fl.at = now;
+  const vis = rec.vis;
+  if (vis.targetX != null) {
+    vis.x += (vis.targetX - vis.x) * blend;
+    vis.z += (vis.targetZ - vis.z) * blend;
   }
-  const fl = p.floor;
-  if (!fl) return;
-  scratchNorth.set(1, 0, 0).projectOnPlane(fl.normal);
+  const x = pos.x + vis.x, z = pos.z + vis.z;
+  if (rec.nextFloor == null) rec.nextFloor = now + (index * 113) % 300;
+  if (now >= rec.nextFloor) {
+    rec.nextFloor = now + 300 - (now - rec.nextFloor) % 300;
+    if (rec.floorVersion !== groundVersion ||
+        Math.abs(x - rec.floorRefX) + Math.abs(z - rec.floorRefZ) + Math.abs(pos.y - rec.floorRefY) > 0.15) {
+      rec.floorVersion = groundVersion;
+      rec.floorRefY = pos.y;
+      rec.floorRefX = x;
+      rec.floorRefZ = z;
+      floorAt(x, pos.y, z, fl.point, fl.normal);
+      fl.target = fl.point.y - pos.y;
+    }
+  }
+  fl.offset += (fl.target - fl.offset) * blend;
+  fl.point.set(x, pos.y + fl.offset, z);
+  p.normal.lerp(fl.normal, blend).normalize();
+  scratchNorth.set(1, 0, 0).projectOnPlane(p.normal);
   if (scratchNorth.lengthSq() < 1e-6) scratchNorth.set(0, 0, 1); else scratchNorth.normalize();
-  scratchEast.crossVectors(scratchNorth, fl.normal).normalize();
-  floorBasis.makeBasis(scratchEast, scratchNorth, fl.normal);
-  p.group.position.copy(fl.point).addScaledVector(fl.normal, 0.09);
+  scratchEast.crossVectors(scratchNorth, p.normal).normalize();
+  floorBasis.makeBasis(scratchEast, scratchNorth, p.normal);
+  p.group.position.copy(fl.point);
+  p.group.position.y += 0.09;
   p.group.quaternion.setFromRotationMatrix(floorBasis);
   const s = p.radius * 2.55;
   p.mesh.scale.set(s, s, 1);
   p.ghost.scale.set(s, s, 1);
   p.glow.scale.set(p.radius * 3.4, p.radius * 3.4, 1);
   p.shadow.scale.set(p.radius * 2.2, p.radius * 2.2, 1);
-}
-
-function ancestorVisible(obj) {
-  for (let cur = obj; cur; cur = cur.parent) if (!cur.visible) return false;
-  return true;
 }
 
 // A unit is hidden only when both its body centre and head are blocked by visible geometry; faded or hidden-group walls never count.
@@ -3164,19 +3513,11 @@ function blockedFromCamera(target) {
   scratchDir.divideScalar(dist);
   viewRay.set(origin, scratchDir);
   viewRay.far = dist - 0.35;
-  const targets = [];
-  if (terrainGroup.visible) targets.push(terrainGroup);
-  if (propGroup.visible) targets.push(propGroup);
-  if (wallGroup.visible) targets.push(wallGroup);
-  if (vmapGroup.visible) targets.push(vmapGroup);
-  if (!targets.length) return false;
-  const hits = viewRay.intersectObjects(targets, true);
-  const isModel = state.look === "model" && state.vmapMeshes.length > 0;
-  const isClip = isModel && (state.walls === "cut" || state.walls === "solid" || state.walls === "ghost");
-  const isGhost = isModel && state.walls === "ghost";
-  for (const h of hits) {
-    if (!ancestorVisible(h.object) || state.faded.has(h.object)) continue;
-    if (h.object.userData && h.object.userData.vmap && (isGhost || (isClip && h.point.y > vmapClip.constant))) continue;
+  viewHits.length = 0;
+  viewRay.intersectObjects(rayMeshes().blockers, false, viewHits);
+  for (const h of viewHits) {
+    if (h.object.userData.vmap && h.point.y > vmapClip.constant) continue;
+    if (h.object.userData.clipped && h.point.y > wmoClip.constant) continue;
     return true;
   }
   return false;
@@ -3189,26 +3530,39 @@ function hiddenFromCamera(rec, m) {
   const top = Math.max(rec.top, rec.height || 0);
   occCentre.set(hx, m.y + Math.min(1.4, Math.max(0.6, top * 0.5)), hz);
   occHead.set(hx, m.y + top * 0.9, hz);
+  if (rec.occGeometry === geometryVersion && rec.occVersion === occlusionVersion &&
+      rec.occCamera.distanceToSquared(camera.position) < 0.01 &&
+      Math.abs(rec.occClip - vmapClip.constant) < 0.1 && Math.abs(rec.occWmo - wmoClip.constant) < 0.1 &&
+      Math.abs(rec.occX - hx) + Math.abs(rec.occY - m.y) + Math.abs(rec.occZ - hz) + Math.abs(rec.occTop - top) < 0.05) {
+    return rec.hidden;
+  }
+  rec.occCamera.copy(camera.position);
+  rec.occGeometry = geometryVersion;
+  rec.occVersion = occlusionVersion;
+  rec.occClip = vmapClip.constant;
+  rec.occWmo = wmoClip.constant;
+  rec.occX = hx; rec.occY = m.y; rec.occZ = hz; rec.occTop = top;
   return blockedFromCamera(occCentre) && blockedFromCamera(occHead);
 }
 
 // updateRings refreshes the decals: the style draw at 10 Hz (the cast marker moves even without a new frame), the
-// floor ray at 4 Hz, the hidden test at 4 Hz. A hidden unit shows only the faint depth-test-off ring.
+// floor and visibility checks keep their stagger even after a slow frame.
 let nextRingDraw = 0;
 function updateRings(now) {
   const draw = now >= nextRingDraw;
   if (draw) nextRingDraw = now + 100;
-  for (const [id, rec] of markers) {
-    const m = state.unitsById.get(id);
-    if (!m) continue;
-    placeRing(rec, m, now);
+  for (let index = 0; index < sceneUnitsArr.length; index++) {
+    const m = sceneUnitsArr[index];
+    const rec = markers.get(m.id);
+    if (!rec) continue;
+    placeRing(rec, now, index);
+    if (rec.occAt == null) rec.occAt = now + (index * 193) % 500;
     if (draw) drawRingDecal(rec, m, now);
-    if (now >= (rec.occAt || 0)) {
-      rec.occAt = now + 300;
+    if (now >= rec.occAt) {
+      rec.occAt = now + 500 - (now - rec.occAt) % 500;
       rec.hidden = hiddenFromCamera(rec, m);
     }
     const hidden = !!rec.hidden;
-    const isTotem = Core.isTotemUnit(m);
     // Show class/hostile silhouette ONLY when genuinely blocked by geometry (never self-bleed in open air).
     if (rec.occGroup) rec.occGroup.visible = hidden && !m.dead;
     rec.ring.ghost.visible = hidden && !m.dead;
@@ -3438,7 +3792,7 @@ function drawNameplate(rec, m, nowEpoch, mergeCount, collapsedCount, ownerLabel,
   g.clearRect(0, 0, W, H);
   const isBoss = m.rank === "boss";
   const isElite = m.rank === "elite" || m.rank === "rare";
-  const fam = getComputedStyle(document.body).fontFamily;
+  const fam = bodyFont;
 
   if (isPet) {
     const isTotem = Core.isTotemUnit(m);
@@ -3818,7 +4172,7 @@ function makeMarker(m) {
   );
   castDisc.renderOrder = 3;
   castDisc.visible = false;
-  markerGroup.add(castDisc);
+  ring.group.add(castDisc);
 
   let totemPulse = null;
   if (isTotem) {
@@ -4042,7 +4396,7 @@ function makeMarker(m) {
     scale, baseScale: scale, baseRadius: ring.radius, baseTop: unitTop, baseHeight: unitTop, visMult: 1,
     fallT: m.dead ? 1 : 0, smoothFacing: m.facing || 0, walkPhase: (Math.random() * Math.PI * 2), smoothSpeed: 0,
     phaseSeed: Math.random() * Math.PI * 2, bodyBase,
-    floorRefValid: false, floorRefX: 0, floorRefZ: 0,
+    occCamera: new THREE.Vector3(),
     name: m.name, kind: m.kind, class: m.class, role_kind: m.role_kind, rank: m.rank || "", body_shape: m.body_shape || "", id: m.id, iconId: 0,
     top: unitTop, height: unitTop,
     vis: { x: 0, z: 0, top: unitTop },
@@ -4086,6 +4440,7 @@ function attachMini(rec, m) {
 
 // applyMini turns one decoded mini into this unit's own animated copy and moves the overhead UI over its head.
 function applyMini(rec, g) {
+  invalidate();
   const obj = cloneSkeleton(g.scene);
   obj.traverse((o) => { if (o.isMesh) o.frustumCulled = true; });
   rec.mixer = new THREE.AnimationMixer(obj);
@@ -4137,12 +4492,9 @@ function measureMini(rec) {
   });
   if (!any || box.isEmpty()) return;
   const gp = rec.group.position;
-  rec.vis = {
-    x: (box.min.x + box.max.x) / 2 - gp.x,
-    z: (box.min.z + box.max.z) / 2 - gp.z,
-    top: Math.max(1.5, box.max.y - gp.y),
-  };
-  rec.top = rec.vis.top;
+  rec.vis.targetX = (box.min.x + box.max.x) / 2 - gp.x;
+  rec.vis.targetZ = (box.min.z + box.max.z) / 2 - gp.z;
+  rec.top = rec.vis.top = Math.max(1.5, box.max.y - gp.y);
   const width = Math.max(0.3, Math.min(box.max.x - box.min.x, box.max.z - box.min.z));
   const want = Core.ringRadius(width);
   rec.ring.radius += (want - rec.ring.radius) * 0.2;
@@ -4219,8 +4571,14 @@ function updateMarkers(units, dt) {
       rec = makeMarker(m);
     }
     const sep = sepOffsets.get(m.id);
-    rec.sepX = sep ? sep.dx : 0;
-    rec.sepZ = sep ? sep.dz : 0;
+    const dx = sep ? sep.dx : 0, dz = sep ? sep.dz : 0;
+    // Crossing the stack threshold must not teleport a stationary unit.
+    const sx = rec.sepX ?? dx, sz = rec.sepZ ?? dz;
+    const distance = Math.hypot(dx - sx, dz - sz);
+    if (distance > 0.001) motionPending = true;
+    const blend = distance > 0 ? Math.min(1, stepDt * 6 / distance) : 1;
+    rec.sepX = sx + (dx - sx) * blend;
+    rec.sepZ = sz + (dz - sz) * blend;
     rec.group.position.set(m.x + rec.sepX, m.y, m.z + rec.sepZ);
     rec.hudGroup.position.copy(rec.group.position);
 
@@ -4309,6 +4667,7 @@ function updateMarkers(units, dt) {
       rec.iconId = cast.id;
       rec.icon.material.map = framedIconTexture(cast.id, (t) => {
         if (rec.iconId === cast.id) {
+          invalidate();
           rec.icon.material.map = t;
           rec.icon.material.needsUpdate = true;
         }
@@ -4343,18 +4702,14 @@ function updateMarkers(units, dt) {
       state.followMode = "unit";
       state.followUnitId = hit.id;
       state.selected = hit.id;
-      if (state.wantShoulderInit) {
-        state.wantShoulderInit = false;
-        setViewPreset("shoulder", { persist: false });
-      }
       updateFollowBanner();
     }
   }
+  if (state.wantShoulderInit && !state.pendingFollowQuery && sceneUnitsArr.length) {
+    setViewPreset("shoulder", { persist: false });
+  }
   if (state.followMode === "unit" && state.followUnitId && !state.unitsById.has(state.followUnitId)) {
-    state.followMode = "fight";
-    state.followUnitId = "";
-    if (state.camPreset === "shoulder") setViewPreset("iso", { persist: false });
-    updateFollowBanner();
+    clearUnitFollow();
   }
   if (state.selected && !state.unitsById.has(state.selected)) state.selected = "";
   if (!state.selected && agent) state.selected = agent.id;
@@ -4383,12 +4738,11 @@ function rectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
 }
 
 function sizeOverheads() {
-  const rect = canvas.getBoundingClientRect();
-  const w = rect.width || canvas.clientWidth || 700;
-  const h = rect.height || canvas.clientHeight || 700;
+  const rect = canvasRect;
+  const w = rect.width || 700;
+  const h = rect.height || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? (overlay.bossCard.parentElement || overlay.bossCard) : null;
-  const bossRect = bossEl ? bossEl.getBoundingClientRect() : null;
+  const bossRect = overlay.bossCard.hidden ? null : bossBounds;
   camera.updateMatrixWorld();
 
   // Compute party centroid and engaged targets once per frame so distant unengaged mobs stay quiet.
@@ -4568,6 +4922,13 @@ function followedUnit() {
   return state.unitsById.get(state.followUnitId) || null;
 }
 
+function clearUnitFollow() {
+  state.followMode = "fight";
+  state.followUnitId = "";
+  if (state.camPreset === "shoulder") setViewPreset("iso", { persist: false });
+  updateFollowBanner();
+}
+
 function selectedModel() {
   return state.unitsById.get(state.selected) || followedUnit() || state.agentUnit;
 }
@@ -4596,12 +4957,14 @@ function updateTargetLabel() {
 }
 
 function selectUnit(id) {
+  invalidate();
   state.selected = id || "";
   cam.yawOffset = 0;
   updateTargetLabel();
 }
 
 function setFollow(mode, unitId, opts) {
+  invalidate();
   opts = opts || {};
   if (mode === "unit" && unitId && state.unitsById.has(unitId)) {
     state.followMode = "unit";
@@ -4617,11 +4980,13 @@ function setFollow(mode, unitId, opts) {
     if ($("follow")) $("follow").checked = true;
   }
   if (!opts.keepZoom) state.zoomMult = 1.0;
+  if (state.camPreset === "free" && !opts.skipOverlay) setViewPreset("iso");
   updateFollowBanner();
   if (!opts.skipOverlay) refreshOverlay(state.lastUnits, performance.now());
 }
 
 function removeMarkers() {
+  invalidate();
   for (const id of [...markers.keys()]) removeMarker(id);
   state.unitsById = new Map();
   state.selected = "";
@@ -4635,7 +5000,6 @@ function removeMarker(id) {
   markerGroup.remove(rec.group);
   if (rec.hudGroup) hudUnitsGroup.remove(rec.hudGroup);
   markerGroup.remove(rec.ring.group);
-  markerGroup.remove(rec.castDisc);
   rec.castDisc.geometry.dispose();
   rec.castDisc.material.dispose();
   if (rec.totemPulse) {
@@ -4747,7 +5111,7 @@ for (let i = 0; i < FLASH_POOL_SIZE; i++) {
   }));
   core.visible = false; core.renderOrder = 10;
   fxGroup.add(ring, core);
-  flashPool.push({ active: false, ring, core, age: 0, dur: 0.24 });
+  flashPool.push({ active: false, ring, core, dstId: "", age: 0, dur: 0.24 });
 }
 
 const healColGeo = new THREE.CylinderGeometry(0.62, 0.42, 1.6, 16, 1, true);
@@ -4769,6 +5133,7 @@ for (let i = 0; i < HEAL_POOL_SIZE; i++) {
 }
 
 function clearEffects() {
+  invalidate();
   for (const s of fctPool) { s.active = false; s.sprite.visible = false; s.unitId = ""; s.mergeKey = ""; }
   for (const a of arcPool) { a.line.visible = false; a.orb.visible = false; }
   for (const sh of shapePool) { sh.group.visible = false; }
@@ -4789,7 +5154,7 @@ function clearEffects() {
 const vfxColScratch = new THREE.Color();
 const vfxLookTarget = new THREE.Vector3();
 
-function spawnImpactFlash(x, y, z, hex) {
+function spawnImpactFlash(x, y, z, hex, dstId) {
   if (state.quality === "low") return;
   let slot = null;
   for (let i = 0; i < flashPool.length; i++) { if (!flashPool[i].active) { slot = flashPool[i]; break; } }
@@ -4797,9 +5162,11 @@ function spawnImpactFlash(x, y, z, hex) {
     slot = flashPool[0];
     for (let i = 1; i < flashPool.length; i++) if (flashPool[i].age > slot.age) slot = flashPool[i];
   }
+  invalidate();
   slot.active = true;
   slot.age = 0;
   slot.dur = 0.24;
+  slot.dstId = dstId;
   vfxColScratch.set(hex || "#ff6b35").multiplyScalar(1.65);
   slot.ring.material.color.copy(vfxColScratch);
   slot.core.material.color.copy(vfxColScratch);
@@ -4906,12 +5273,7 @@ function updateCombatVFX(dt) {
       tr.active = false;
       tr.streak.visible = false;
       tr.orb.visible = false;
-      const du = tr.dstId ? state.unitsById.get(tr.dstId) : null;
-      const dm = tr.dstId ? markers.get(tr.dstId) : null;
-      const fx = du ? du.x + (dm ? dm.vis.x + dm.sepX : 0) : tr.tx;
-      const fy = du ? du.y + 1.15 : tr.ty;
-      const fz = du ? du.z + (dm ? dm.vis.z + dm.sepZ : 0) : tr.tz;
-      spawnImpactFlash(fx, fy, fz, tr.schoolHex);
+      spawnImpactFlash(tr.tx, tr.ty, tr.tz, tr.schoolHex, tr.dstId);
     }
   }
   for (let i = 0; i < flashPool.length; i++) {
@@ -4920,6 +5282,13 @@ function updateCombatVFX(dt) {
     fl.age += dt;
     const p = fl.age / fl.dur;
     if (p >= 1 || low) { fl.active = false; fl.ring.visible = false; fl.core.visible = false; continue; }
+    const dst = markers.get(fl.dstId);
+    if (dst) {
+      const feet = dst.ring.floor.point;
+      fl.ring.position.set(feet.x, dst.group.position.y + 1.15, feet.z);
+      fl.core.position.copy(fl.ring.position);
+      fl.core.position.y += 0.12;
+    }
     const s = 0.65 + p * 1.45;
     fl.ring.scale.setScalar(s);
     fl.ring.material.opacity = (1 - p) * 0.85;
@@ -4935,9 +5304,10 @@ function updateCombatVFX(dt) {
     if (p >= 1 || low) { hl.active = false; hl.col.visible = false; hl.halo.visible = false; continue; }
     const du = hl.dstId ? state.unitsById.get(hl.dstId) : null;
     const dm = hl.dstId ? markers.get(hl.dstId) : null;
-    const hx = du ? du.x + (dm ? dm.vis.x + dm.sepX : 0) : hl.x;
-    const hy = du ? du.y : hl.y;
-    const hz = du ? du.z + (dm ? dm.vis.z + dm.sepZ : 0) : hl.z;
+    const feet = dm ? dm.ring.floor.point : du;
+    const hx = feet ? feet.x : hl.x;
+    const hy = feet ? feet.y : hl.y;
+    const hz = feet ? feet.z : hl.z;
     const fade = p < 0.2 ? (p / 0.2) : (1 - (p - 0.2) / 0.8);
     hl.col.position.set(hx, hy + 0.65 + p * 0.85, hz);
     hl.col.material.opacity = fade * 0.34;
@@ -4960,7 +5330,7 @@ function drawFCTSlot(slot) {
 
   const g = slot.ctx;
   g.clearRect(0, 0, 256, 96);
-  const fam = getComputedStyle(document.body).fontFamily;
+  const fam = bodyFont;
   const yNum = hasSpell ? 60 : 48;
   g.textAlign = "center";
   g.textBaseline = "middle";
@@ -5008,6 +5378,7 @@ function spawnFCTBatch(events) {
   if (!events || !events.length || state.numbersMode === "off") return;
   const items = Core.planFCTBatch(events, state.unitsById, fctMedian, state.numbersMode);
   if (!items.length) return;
+  invalidate();
   const nowMs = performance.now();
   const limiter = state.numbersMode === "all" ? fctRateAll : fctRateImp;
 
@@ -5119,26 +5490,23 @@ const fctProj = new THREE.Vector3();
 const fctObstacles = [];
 
 function updateFCT(dt) {
-  const rect = canvas.getBoundingClientRect();
-  const wPx = rect.width || canvas.clientWidth || 1280;
-  const h = rect.height || canvas.clientHeight || 700;
+  const rect = canvasRect;
+  const wPx = rect.width || 1280;
+  const h = rect.height || 700;
   const perYard = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
   fctObstacles.length = 0;
   for (let j = 0; j < npPlaced.length; j++) {
     const np = npPlaced[j];
     fctObstacles.push({ sx: np.sx - rect.left, sy: np.sy - rect.top, pw: np.pw, ph: np.ph });
   }
-  const bossEl = overlay && overlay.bossCard && !overlay.bossCard.hidden ? (overlay.bossCard.parentElement || overlay.bossCard) : null;
-  if (bossEl) {
-    const br = bossEl.getBoundingClientRect();
-    if (br.width > 0) {
-      fctObstacles.push({
-        sx: (br.left + br.right) * 0.5 - rect.left,
-        sy: (br.top + br.bottom) * 0.5 - rect.top,
-        pw: br.width + 24,
-        ph: br.height + 16,
-      });
-    }
+  const br = bossBounds;
+  if (!overlay.bossCard.hidden && br.width > 0) {
+    fctObstacles.push({
+      sx: (br.left + br.right) * 0.5 - rect.left,
+      sy: (br.top + br.bottom) * 0.5 - rect.top,
+      pw: br.width + 24,
+      ph: br.height + 16,
+    });
   }
   for (let i = 0; i < fctPool.length; i++) {
     const s = fctPool[i];
@@ -5314,9 +5682,7 @@ function writeConeVerts(posAttr, outAttr, x, y, z, yaw, len, angleRad, writeOutl
       outAttr.setXYZ(oi++, x + Math.cos(a) * len, y + 0.01, z - Math.sin(a) * len);
     }
     outAttr.needsUpdate = true;
-    return { tris: CONE_SEGS * 3, outVerts: CONE_SEGS + 2 };
   }
-  return { tris: CONE_SEGS * 3 };
 }
 
 function writeLineVerts(posAttr, outAttr, x, y, z, yaw, len, width, writeOutline) {
@@ -5336,9 +5702,7 @@ function writeLineVerts(posAttr, outAttr, x, y, z, yaw, len, width, writeOutline
     outAttr.setXYZ(2, p2x, y + 0.01, p2z);
     outAttr.setXYZ(3, p3x, y + 0.01, p3z);
     outAttr.needsUpdate = true;
-    return { tris: 6, outVerts: 4 };
   }
-  return { tris: 6 };
 }
 
 function writeCircleVerts(posAttr, outAttr, x, y, z, radius, fillFrac, writeOutline) {
@@ -5359,20 +5723,20 @@ function writeCircleVerts(posAttr, outAttr, x, y, z, radius, fillFrac, writeOutl
       outAttr.setXYZ(oi++, x + Math.cos(a) * radius, y + 0.015, z - Math.sin(a) * radius);
     }
     outAttr.needsUpdate = true;
-    return { tris: CONE_SEGS * 3, outVerts: CONE_SEGS + 1 };
   }
-  return { tris: CONE_SEGS * 3 };
 }
 
+const shapeScratch = {};
 function updateShapes(now) {
   let idx = 0;
-  for (const m of state.unitsById.values()) {
-    if (idx >= SHAPE_POOL_SIZE) break;
+  for (let i = 0; i < sceneUnitsArr.length && idx < SHAPE_POOL_SIZE; i++) {
+    const m = sceneUnitsArr[i];
     if (!m.shape || m.dead) continue;
-    const sp = Core.shapeParams(m, m.shape);
-    if (!sp) continue;
     const rec = markers.get(m.id);
-    const y = (rec && rec.ring && rec.ring.floor ? rec.ring.floor.point.y : m.y) + 0.08;
+    if (!rec) continue;
+    const feet = rec.ring.floor.point;
+    const sp = Core.writeShapeParams(shapeScratch, m, m.shape, feet);
+    const y = feet.y + 0.08;
     const prog = m.cast ? Core.castProgress(m.cast, Date.now(), state.lastFrameEpochMs) : (0.5 + 0.5 * Math.sin(now * 0.005));
     const fillLen = Math.max(0.4, sp.length * Math.max(0.04, prog));
     const slot = shapePool[idx++];
@@ -5380,24 +5744,19 @@ function updateShapes(now) {
     const fillPos = slot.fillMesh.geometry.attributes.position;
     const outPos = slot.outline.geometry.attributes.position;
     if (sp.k === "line") {
-      const c1 = writeLineVerts(bgPos, outPos, sp.x, y, sp.z, sp.yaw, sp.length, sp.width, true);
+      writeLineVerts(bgPos, outPos, sp.x, y, sp.z, sp.yaw, sp.length, sp.width, true);
       writeLineVerts(fillPos, outPos, sp.x, y + 0.01, sp.z, sp.yaw, fillLen, sp.width, false);
-      slot.bgMesh.geometry.setDrawRange(0, c1.tris);
-      slot.fillMesh.geometry.setDrawRange(0, c1.tris);
-      slot.outline.geometry.setDrawRange(0, c1.outVerts);
     } else if (sp.k === "circle") {
-      const c1 = writeCircleVerts(bgPos, outPos, sp.x, y, sp.z, sp.radius, 1, true);
+      writeCircleVerts(bgPos, outPos, sp.x, y, sp.z, sp.radius, 1, true);
       writeCircleVerts(fillPos, outPos, sp.x, y + 0.01, sp.z, sp.radius, Math.max(0.08, prog), false);
-      slot.bgMesh.geometry.setDrawRange(0, c1.tris);
-      slot.fillMesh.geometry.setDrawRange(0, c1.tris);
-      slot.outline.geometry.setDrawRange(0, c1.outVerts);
     } else {
-      const c1 = writeConeVerts(bgPos, outPos, sp.x, y, sp.z, sp.yaw, sp.length, sp.angleRad, true);
+      writeConeVerts(bgPos, outPos, sp.x, y, sp.z, sp.yaw, sp.length, sp.angleRad, true);
       writeConeVerts(fillPos, outPos, sp.x, y + 0.01, sp.z, sp.yaw, fillLen, sp.angleRad, false);
-      slot.bgMesh.geometry.setDrawRange(0, c1.tris);
-      slot.fillMesh.geometry.setDrawRange(0, c1.tris);
-      slot.outline.geometry.setDrawRange(0, c1.outVerts);
     }
+    const tris = sp.k === "line" ? 6 : CONE_SEGS * 3;
+    slot.bgMesh.geometry.setDrawRange(0, tris);
+    slot.fillMesh.geometry.setDrawRange(0, tris);
+    slot.outline.geometry.setDrawRange(0, sp.k === "line" ? 4 : CONE_SEGS + (sp.k === "circle" ? 1 : 2));
     slot.bgMesh.geometry.computeBoundingSphere();
     slot.fillMesh.geometry.computeBoundingSphere();
     slot.outline.geometry.computeBoundingSphere();
@@ -5725,11 +6084,11 @@ function ensureDemoArena(show) {
   updateArenaLook();
 }
 
-// 6) Live Run Route overlay: past grey path, current bold gold leg with flowing arrows, future dashed gold, and step pins.
+// 6) Live run route
 const routeState = {
   key: "",
-  activeFrom: null,
-  activeTo: null,
+  run: null, ground: -1, nav: [], wmo: [],
+  activePath: null, activeLine: null, destination: null, origin: null, nextLeg: 0,
   arrows: [],
   arrowTex: null,
   mats: [],
@@ -5757,7 +6116,8 @@ function arrowSpriteTex() {
 
 function makePinTexture(step, mode) {
   const isBoss = step.k === "boss";
-  const W = isBoss ? 320 : 128, H = isBoss ? 128 : 96;
+  const labeled = isBoss && step.n;
+  const W = labeled ? 320 : 128, H = labeled ? 128 : 96;
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
   const g = c.getContext("2d");
@@ -5765,7 +6125,7 @@ function makePinTexture(step, mode) {
   const borderCol = skipped ? "#64748b" : (mode === "done" ? "#94a3b8" : (mode === "current" ? "#fbbf24" : "#93c5fd"));
   const fillCol = skipped ? "rgba(15, 23, 42, 0.72)" : (isBoss ? "rgba(32, 18, 12, 0.94)" : "rgba(10, 22, 46, 0.92)");
 
-  const cy = isBoss ? 44 : 48, cx = W / 2, rad = isBoss ? 30 : 28;
+  const cy = labeled ? 44 : 48, cx = W / 2, rad = isBoss ? 30 : 28;
   g.save();
   if (skipped) g.globalAlpha = 0.55;
   g.fillStyle = fillCol;
@@ -5778,10 +6138,10 @@ function makePinTexture(step, mode) {
   if (isBoss) {
     // Skull glyph inside boss pin + gold label below
     g.fillStyle = borderCol;
-    g.font = "800 28px " + getComputedStyle(document.body).fontFamily;
+    g.font = "800 28px " + bodyFont;
     g.fillText("☠", cx, cy + 2);
     if (step.n) {
-      g.font = "700 22px " + getComputedStyle(document.body).fontFamily;
+      g.font = "700 22px " + bodyFont;
       const lbl = Core.cleanText(step.n, 24);
       g.lineWidth = 6;
       g.strokeStyle = "rgba(6, 12, 26, 0.96)";
@@ -5791,14 +6151,22 @@ function makePinTexture(step, mode) {
     }
   } else if (step.k === "loot" || step.k === "open") {
     g.fillStyle = borderCol;
-    g.font = "700 26px " + getComputedStyle(document.body).fontFamily;
+    g.font = "700 26px " + bodyFont;
     g.fillText(step.k === "loot" ? "◆" : "⚿", cx, cy + 1);
   } else {
     g.fillStyle = mode === "current" ? "#fff3cc" : borderCol;
-    g.font = "800 26px " + getComputedStyle(document.body).fontFamily;
+    g.font = "800 26px " + bodyFont;
     g.fillText(String(step.i), cx, cy + 1);
   }
 
+  if (isBoss || step.k === "loot" || step.k === "open") {
+    g.font = "800 23px " + bodyFont;
+    g.lineWidth = 6;
+    g.strokeStyle = "#0b1a33";
+    g.strokeText(String(step.i), cx + 39, cy - 20);
+    g.fillStyle = "#fff3cc";
+    g.fillText(String(step.i), cx + 39, cy - 20);
+  }
   if (skipped) {
     g.strokeStyle = "#f87171";
     g.lineWidth = 4;
@@ -5810,44 +6178,129 @@ function makePinTexture(step, mode) {
   g.restore();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return { tex, isBoss };
+  return { tex, centerY: 1 - cy / H };
 }
 
-function snapRunY(wx, wz, refY) {
-  const targets = tileGroup.children.length ? tileGroup.children : vmapGroup.children;
-  if (targets.length) {
-    floorOrigin.set(wx, (refY || 0) + 12, wz);
-    floorRay.set(floorOrigin, floorDir);
-    floorRay.far = 48;
-    floorHits.length = 0;
-    floorRay.intersectObjects(targets, true, floorHits);
-    let bestY = refY || 0, bestD = Infinity;
-    for (let i = 0; i < floorHits.length; i++) {
-      const h = floorHits[i];
-      if (h.face) scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
-      else scratchFloorNorm.copy(WORLD_UP);
-      if (scratchFloorNorm.y < 0.25) continue;
-      const d = Math.abs(h.point.y - (refY || 0));
-      if (d < bestD) { bestD = d; bestY = h.point.y; }
+const routeSurfaces = new WeakMap();
+function makeRouteSurface(geo, grid) {
+  if (!grid) return null;
+  const probe = new THREE.BufferGeometry();
+  probe.setAttribute("position", geo.attributes.position);
+  probe.setIndex(new THREE.BufferAttribute(grid.floorIndex, 1));
+  probe.boundingSphere = geo.boundingSphere;
+  return { probe, cells: grid.floorCells };
+}
+
+function routeSurface(mesh) {
+  const geo = mesh.geometry;
+  if (!routeSurfaces.has(geo)) routeSurfaces.set(geo, makeRouteSurface(geo, SceneBuild.indexFloor(geo)));
+  const grid = routeSurfaces.get(geo);
+  // A tilted mesh would turn a vertical world ray into a line across local cells.
+  if (!grid || mesh.matrixWorld.elements[4] || mesh.matrixWorld.elements[6]) return mesh;
+  const surface = new THREE.Mesh(grid.probe, mesh.material);
+  surface.matrixWorld.copy(mesh.matrixWorld);
+  const inverse = mesh.matrixWorld.clone().invert();
+  const local = new THREE.Vector3();
+  surface.userData.kind = mesh.userData.kind;
+  surface.layers.mask = mesh.layers.mask;
+  surface.raycast = function (raycaster, hits) {
+    const { x, z } = local.copy(raycaster.ray.origin).applyMatrix4(inverse);
+    for (const [width, cells] of grid.cells) {
+      const range = cells.get(Math.floor(x / width) + ":" + Math.floor(z / width));
+      if (!range) continue;
+      this.geometry.setDrawRange(range[0], range[1]);
+      THREE.Mesh.prototype.raycast.call(this, raycaster, hits);
     }
-    if (bestD < Infinity) return bestY;
+  };
+  return surface;
+}
+
+// Visual layers can hide a whole storey. Probe the loaded walkable tiles independently of the camera cut.
+function snapRunY(wx, wz, refY, normal) {
+  if (normal) normal.copy(WORLD_UP);
+  floorOrigin.set(wx, refY + 3, wz);
+  floorRay.set(floorOrigin, floorDir);
+  floorRay.far = 10;
+  let bestY = refY, bestD = Infinity;
+  for (let pass = 0; pass < 2 && bestD > 0; pass++) {
+    const targets = pass ? routeState.wmo : routeState.nav;
+    if (!targets.length) continue;
+    floorHits.length = 0;
+    floorRay.intersectObjects(targets, false, floorHits);
+    for (const h of floorHits) {
+      if (!h.face) continue;
+      scratchFloorNorm.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+      if (scratchFloorNorm.y < (pass ? 0.62 : 0.25)) continue;
+      // Untagged roof tops also face up. Trust collision faces only within the unit floor tolerance.
+      if (pass && !Core.isWalkableFloorHit(h.point.y, refY, h.object.userData.kind, scratchFloorNorm.y)) continue;
+      const d = Math.abs(h.point.y - refY);
+      if (d >= bestD) continue;
+      bestD = d;
+      bestY = h.point.y;
+      if (normal) normal.copy(scratchFloorNorm);
+    }
   }
-  return refY || 0;
+  return bestY;
+}
+
+function appendRouteLeg(vertices, a, b, lift) {
+  const distance = Math.hypot(b.x - a.x, b.z - a.z);
+  if (!distance) return;
+  // Bound the work across a teleport or a malformed plan row.
+  const count = Math.min(256, Math.ceil(distance / 2));
+  let px = a.x, py = a.y, pz = a.z;
+  for (let i = 1; i <= count; i++) {
+    const t = i / count;
+    const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+    const y = i === count ? b.y : snapRunY(x, z, a.y + (b.y - a.y) * t);
+    // Adjacent samples can land on disconnected storeys. Leave a gap at the drop.
+    if (Math.abs(y - py) <= Math.max(1, distance / count * 1.3)) {
+      vertices.push(px, py + lift, pz, x, y + lift, z);
+    }
+    px = x; py = y; pz = z;
+  }
+}
+
+function drawRouteLegs(vertices, active) {
+  if (!vertices.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  if (active && routeState.activeLine) {
+    const line = routeState.activeLine;
+    line.geometry.dispose();
+    line.geometry = geo;
+    line.computeLineDistances();
+    return line;
+  }
+  const opacity = active ? 0.92 : 0.65;
+  const mat = new THREE.LineDashedMaterial({
+    color: 0xe6b450, dashSize: active ? 1.4 : 1.2, gapSize: active ? 0.7 : 0.75, transparent: true, opacity,
+  });
+  const line = new THREE.LineSegments(geo, mat);
+  line.computeLineDistances();
+  line.renderOrder = active ? 4 : 3;
+  routeGroup.add(line);
+  routeState.mats.push({ mat, base: opacity });
+  return line;
 }
 
 function clearRunRoute() {
+  invalidate();
   while (routeGroup.children.length) {
     const ch = routeGroup.children[0];
     routeGroup.remove(ch);
-    if (ch.geometry) ch.geometry.dispose();
+    if (ch.geometry && !ch.isSprite) ch.geometry.dispose();
     if (ch.material) {
       if (ch.material.map && ch.material.map !== routeState.arrowTex) ch.material.map.dispose();
       ch.material.dispose();
     }
   }
   routeState.key = "";
-  routeState.activeFrom = null;
-  routeState.activeTo = null;
+  routeState.run = null;
+  routeState.nav = [];
+  routeState.wmo = [];
+  routeState.activePath = routeState.activeLine = null;
+  routeState.destination = routeState.origin = null;
   routeState.arrows = [];
   routeState.mats = [];
   routeState.currentPin = null;
@@ -5859,79 +6312,38 @@ function updateRunRoute(run) {
     if (routeState.key) clearRunRoute();
     return;
   }
-  const key = run.plan + "|" + run.step + "|" + run.state + "|" + run.plan_steps.length + "|" + (state.sceneKey || "") + "|" + state.navTiles.size;
+  const key = [run.plan, run.step, run.state, state.sceneKey, groundVersion, JSON.stringify(run.plan_steps)].join("|");
   if (routeState.key === key) return;
   clearRunRoute();
   routeState.key = key;
+  routeState.run = run;
+  routeState.ground = groundVersion;
+  const usable = m => m.isMesh && m.userData.kind !== "m2" && !m.userData.ceiling && !m.geometry.userData.ceiling;
+  routeState.nav = Array.from(state.navTiles.values()).filter(usable).map(routeSurface);
+  routeState.wmo = state.vmapMeshes.filter(m => m.userData.kind === "wmo" && usable(m)).map(routeSurface);
 
-  const refY = state.focusSet ? state.focus.y - 1.5 : (state.scene ? state.scene.low : 0);
-  const pts = run.plan_steps.map((s) => ({
-    s,
-    x: s.wx,
-    y: snapRunY(s.wx, s.wz, refY),
-    z: s.wz,
-  }));
-
+  const legacyY = state.focusSet ? state.focus.y - 1.5 : (state.scene ? state.scene.low : 0);
+  const upcoming = run.plan_steps.filter(s => !s.sk && s.i >= run.step);
+  const pins = upcoming.slice(0, 3);
+  const boss = upcoming.find(s => s.k === "boss");
+  if (boss && !pins.includes(boss)) pins.push(boss);
+  const pinsToRender = pins.map(s => {
+    const normal = new THREE.Vector3();
+    const y = snapRunY(s.wx, s.wz, s.wy ?? legacyY, normal);
+    return { s, x: s.wx, y, z: s.wz, normal };
+  });
+  const curStepPt = pinsToRender[0];
   const futurePts = [];
-  const activePts = pts.filter((p) => !p.s.sk);
-  let curStepPt = activePts.find((p) => p.s.i >= run.step) || pts.find((p) => p.s.i === run.step) || null;
-  const curStepIdx = curStepPt ? activePts.indexOf(curStepPt) : -1;
-  // Rule 1: show ONLY current step + next 2 active steps + the leg's next boss skull pin (never past steps).
-  const shownStepPts = curStepIdx >= 0 ? activePts.slice(curStepIdx, curStepIdx + 3) : [];
-  for (let i = 1; i < shownStepPts.length; i++) {
-    const prev = shownStepPts[i - 1], cur = shownStepPts[i];
-    futurePts.push(prev.x, prev.y + 0.14, prev.z, cur.x, cur.y + 0.14, cur.z);
+  for (let i = 1; i < Math.min(3, pinsToRender.length); i++) {
+    appendRouteLeg(futurePts, pinsToRender[i - 1], pinsToRender[i], 0.14);
   }
-  if (futurePts.length) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(futurePts, 3));
-    const fm = new THREE.LineDashedMaterial({ color: 0xe6b450, dashSize: 1.2, gapSize: 0.75, transparent: true, opacity: 0.65 });
-    const l = new THREE.LineSegments(g, fm);
-    l.computeLineDistances();
-    l.renderOrder = 3;
-    routeGroup.add(l);
-    routeState.mats.push({ mat: fm, base: 0.65 });
-  }
+  drawRouteLegs(futurePts, false);
 
-  // Active leg: dashed gold line + animated flow chevrons from party centroid -> current step
-  const curTarget = curStepPt;
-  if (curTarget) {
-    let fx = curTarget.x, fy = curTarget.y, fz = curTarget.z;
-    let pn = 0, px = 0, py = 0, pz = 0;
-    for (let i = 0; i < sceneUnitsArr.length; i++) {
-      const u = sceneUnitsArr[i];
-      if (!u.dead && (u.kind === "agent" || u.kind === "party")) { px += u.x; py += u.y; pz += u.z; pn++; }
-    }
-    if (pn > 0) { fx = px / pn; fy = py / pn; fz = pz / pn; }
+  routeState.destination = curStepPt;
+  routeState.nextLeg = 0;
+  updateActiveLeg(0);
 
-    const ag = new THREE.BufferGeometry();
-    ag.setAttribute("position", new THREE.Float32BufferAttribute([fx, fy + 0.18, fz, curTarget.x, curTarget.y + 0.18, curTarget.z], 3));
-    const am = new THREE.LineDashedMaterial({ color: 0xe6b450, dashSize: 1.4, gapSize: 0.7, transparent: true, opacity: 0.92 });
-    const al = new THREE.Line(ag, am);
-    al.computeLineDistances();
-    al.renderOrder = 4;
-    routeGroup.add(al);
-    routeState.mats.push({ mat: am, base: 0.92 });
-
-    routeState.activeFrom = { x: fx, y: fy + 0.32, z: fz };
-    routeState.activeTo = { x: curTarget.x, y: curTarget.y + 0.32, z: curTarget.z };
-    const aTex = arrowSpriteTex();
-    const angle = Math.atan2(curTarget.z - fz, curTarget.x - fx);
-    for (let k = 0; k < 3; k++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: aTex, transparent: true, depthTest: false, opacity: 0.9 }));
-      sp.scale.set(1.05, 1.05, 1);
-      sp.material.rotation = -angle + Math.PI * 0.5;
-      sp.renderOrder = 6;
-      routeGroup.add(sp);
-      routeState.arrows.push({ sp, phase: k / 3 });
-    }
-  }
-
-  // Always show the next boss step on the leg (small skull) even if further than 2 steps ahead.
-  const nextBossPt = pts.find((p) => !p.s.sk && p.s.k === "boss" && p.s.i >= run.step);
-  const pinsToRender = shownStepPts.slice();
-  if (nextBossPt && !pinsToRender.includes(nextBossPt)) pinsToRender.push(nextBossPt);
-
+  const stems = [], colors = [];
   for (const p of pinsToRender) {
     const s = p.s;
     const isCurrent = p === curStepPt;
@@ -5951,21 +6363,86 @@ function updateRunRoute(run) {
     const built = makePinTexture((nearBoss || smallSkull) ? Object.assign({}, s, { n: "" }) : s, mode);
     const spOp = isCurrent ? 0.95 : 0.65;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: built.tex, transparent: true, depthTest: false, opacity: spOp }));
-    const sx = isCurrent ? (built.isBoss && !nearBoss ? 4.8 : 2.1) : (smallSkull ? 2.0 : 1.5);
-    const sy = isCurrent ? (built.isBoss && !nearBoss ? 1.92 : 1.58) : (smallSkull ? 0.85 : 1.12);
+    const labeled = isCurrent && s.k === "boss" && !nearBoss && s.n;
+    const sx = labeled ? 4.8 : (isCurrent ? 2.1 : 1.5);
+    const sy = labeled ? 1.92 : (isCurrent ? 1.58 : 1.12);
+    sp.center.y = built.centerY;
     sp.scale.set(sx, sy, 1);
-    sp.position.set(nearBoss ? p.x + 2.2 : p.x, p.y + (nearBoss ? 0.85 : (isCurrent && built.isBoss ? 1.5 : 0.95)), nearBoss ? p.z + 2.0 : p.z);
+    sp.position.set(p.x, p.y + (labeled ? 1.5 : 0.95), p.z);
     sp.renderOrder = nearBoss ? 5 : 8;
     routeGroup.add(sp);
     routeState.mats.push({ mat: sp.material, base: spOp });
+
+    const color = isCurrent ? 0xfbbf24 : 0x93c5fd;
+    const base = new THREE.Mesh(
+      new THREE.RingGeometry(0.22, 0.33, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    base.position.set(p.x, p.y + 0.06, p.z);
+    base.quaternion.setFromUnitVectors(WORLD_UP, p.normal);
+    base.renderOrder = 3;
+    routeGroup.add(base);
+    routeState.mats.push({ mat: base.material, base: spOp });
+    stems.push(p.x, p.y, p.z, p.x, sp.position.y, p.z);
+    const tint = new THREE.Color(color);
+    colors.push(tint.r, tint.g, tint.b, tint.r, tint.g, tint.b);
     if (isCurrent) {
       routeState.currentPin = sp;
       routeState.currentBaseScale = { x: sx, y: sy };
     }
   }
+  if (stems.length) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(stems, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.renderOrder = 4;
+    routeGroup.add(lines);
+    routeState.mats.push({ mat, base: 0.9 });
+  }
+}
+
+const arrowFrom = new THREE.Vector3(), arrowTo = new THREE.Vector3();
+// Only the first leg moves while a step is in progress. Keep the pins and future legs intact.
+function updateActiveLeg(now) {
+  const dest = routeState.destination;
+  if (!dest || now < routeState.nextLeg) return;
+  routeState.nextLeg = now + 150;
+  let n = 0, x = 0, y = 0, z = 0;
+  for (const u of sceneUnitsArr) {
+    if (u.dead || (u.kind !== "agent" && u.kind !== "party")) continue;
+    n++; x += u.x; y += u.y; z += u.z;
+  }
+  const prev = routeState.origin;
+  if (n) {
+    x /= n; y /= n; z /= n;
+    if (prev && Math.hypot(x - prev.x, y - prev.y, z - prev.z) < 0.5) return;
+  } else if (!prev) return;
+  routeState.origin = n ? { x, y, z } : null;
+  const vertices = [];
+  if (n) appendRouteLeg(vertices, { x, y: snapRunY(x, z, y), z }, dest, 0.18);
+  const line = drawRouteLegs(vertices, true);
+  if (line) routeState.activeLine = line;
+  if (routeState.activeLine) routeState.activeLine.visible = !!line;
+  routeState.activePath = line ? line.geometry.attributes.position : null;
+  const show = !!line && Math.hypot(dest.x - x, dest.z - z) > 1.2;
+  if (show && !routeState.arrows.length) {
+    const map = arrowSpriteTex();
+    for (let k = 0; k < 3; k++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, opacity: 0.9 }));
+      sp.scale.set(1.05, 1.05, 1);
+      sp.renderOrder = 6;
+      routeGroup.add(sp);
+      routeState.arrows.push({ sp, phase: k / 3 });
+    }
+  }
+  for (const item of routeState.arrows) item.sp.visible = show;
 }
 
 function tickRouteArrows(now) {
+  if (routeState.run && routeState.ground !== groundVersion) updateRunRoute(routeState.run);
+  updateActiveLeg(now);
   const inCombat = !!(state.answer && state.answer.fight && state.answer.fight.state === "combat");
   const combatMult = inCombat ? 0.5 : 1.0;
   for (let i = 0; i < routeState.mats.length; i++) {
@@ -5976,16 +6453,21 @@ function tickRouteArrows(now) {
     const pulse = 1 + 0.08 * Math.sin(now * 0.0025);
     routeState.currentPin.scale.set(routeState.currentBaseScale.x * pulse, routeState.currentBaseScale.y * pulse, 1);
   }
-  if (!routeState.arrows.length || !routeState.activeFrom || !routeState.activeTo) return;
-  const a = routeState.activeFrom, b = routeState.activeTo;
-  const dist = Math.hypot(b.x - a.x, b.z - a.z);
-  const show = dist > 1.2;
-  for (let i = 0; i < routeState.arrows.length; i++) {
-    const item = routeState.arrows[i];
-    item.sp.visible = show;
-    if (!show) continue;
+  const path = routeState.activePath;
+  if (!path) return;
+  for (const item of routeState.arrows) {
     const u = ((now * 0.00055) + item.phase) % 1;
-    item.sp.position.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u);
+    const t = u * path.count / 2, i = Math.floor(t);
+    arrowFrom.fromBufferAttribute(path, i * 2);
+    arrowTo.fromBufferAttribute(path, i * 2 + 1);
+    arrowFrom.y += 0.14;
+    arrowTo.y += 0.14;
+    item.sp.position.lerpVectors(arrowFrom, arrowTo, t - i);
+    // Sprite rotation is screen-relative, even while the camera orbits.
+    arrowFrom.project(camera);
+    arrowTo.project(camera);
+    const dx = (arrowTo.x - arrowFrom.x) * camera.aspect, dy = arrowTo.y - arrowFrom.y;
+    item.sp.material.rotation = Math.atan2(-dx, dy);
     item.sp.material.opacity = Math.sin(u * Math.PI) * 0.9 * combatMult;
   }
 }
@@ -6065,13 +6547,16 @@ function defaultTankOrFirstUnit() {
 }
 
 function setViewPreset(preset, opts) {
+  invalidate();
   opts = opts || {};
   const next = VALID_VIEWS.includes(preset) ? preset : "iso";
+  state.wantShoulderInit = false;
   if (next === "shoulder" && !followedUnit()) {
     const tank = defaultTankOrFirstUnit();
     if (!tank) return;
     setFollow("unit", tank.id, { keepZoom: true, skipOverlay: true });
   }
+  $("follow").checked = next !== "free";
   if (state.camPreset === next && !opts.force) {
     refreshOverlay(state.lastUnits, performance.now());
     return;
@@ -6137,6 +6622,7 @@ function dampScalar(cur, target, vel, key, smoothTime, dt) {
   const x = omega * stepDt;
   const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
   const change = cur - target;
+  if (Math.abs(change) > 0.0005 || Math.abs(vel[key]) > 0.001) motionPending = true;
   const temp = (vel[key] + omega * change) * stepDt;
   vel[key] = (vel[key] - omega * temp) * exp;
   return target + (change + temp) * exp;
@@ -6155,7 +6641,7 @@ function updateCamera(dt) {
     if (k && k.size) {
       let mx = 0, my = 0, mz = 0;
       const fwdX = -Math.cos(cam.theta), fwdZ = -Math.sin(cam.theta);
-      const rgtX = -Math.sin(cam.theta), rgtZ = Math.cos(cam.theta);
+      const rgtX = Math.sin(cam.theta), rgtZ = -Math.cos(cam.theta);
       if (k.has("w")) { mx += fwdX; mz += fwdZ; }
       if (k.has("s")) { mx -= fwdX; mz -= fwdZ; }
       if (k.has("d")) { mx += rgtX; mz += rgtZ; }
@@ -6231,7 +6717,7 @@ function updateCamera(dt) {
       }
       state.focusSet = true;
     } else {
-      const frame = Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: "fight" });
+      const frame = Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: state.followMode });
       if (frame) {
         camScratchFocus.set(frame.focus.x, frame.focus.y, frame.focus.z);
         state.frameHalfExtent = frame.halfExtent || 8.0;
@@ -6267,26 +6753,41 @@ function updateCamera(dt) {
 }
 
 const cameraRay = new THREE.Raycaster();
-let cameraRayTick = 0;
+cameraRay.layers.enable(COLLISION_LAYER);
+let cameraRayTick = 0, cameraRayVersion = -1, cameraLimit = Infinity;
 
 // clipThirdCamera pulls the camera in when the terrain or a wall is between the unit and where the orbit put it, so
 // a dungeon corner does not hide the party. It runs every few frames: the ray is cheap but not free.
 function clipThirdCamera(target, want) {
-  if ((cameraRayTick++ & 3) !== 0) return;
   camScratchClipDir.subVectors(want, target);
   const dist = camScratchClipDir.length();
   if (dist < 0.5) return;
   camScratchClipDir.divideScalar(dist);
-  cameraRay.set(target, camScratchClipDir);
-  cameraRay.far = dist;
-  camHitBuf.length = 0;
-  cameraRay.intersectObjects([terrainGroup, propGroup, wallGroup, vmapGroup], true, camHitBuf);
-  if (camHitBuf.length) want.copy(target).addScaledVector(camScratchClipDir, Math.max(0.8, camHitBuf[0].distance - 0.4));
+  if ((cameraRayTick++ & 3) === 0 || cameraRayVersion !== geometryVersion) {
+    cameraRayVersion = geometryVersion;
+    cameraRay.set(target, camScratchClipDir);
+    cameraRay.far = dist;
+    camHitBuf.length = 0;
+    cameraRay.intersectObjects(rayMeshes().collision, false, camHitBuf);
+    cameraLimit = camHitBuf.length ? Math.max(0.8, camHitBuf[0].distance - 0.4) : Infinity;
+  }
+  if (dist > cameraLimit) want.copy(target).addScaledVector(camScratchClipDir, cameraLimit);
 }
 
-// updateSun keeps the shadow frustum around the focus: a 140-yard ortho box follows the party, so the soft shadows
-// stay sharp where the camera looks instead of stretching over the whole map.
-function updateSun() {
+const shadowFocus = new THREE.Vector3(), shadowCamera = new THREE.Vector3();
+const shadowRotation = new THREE.Quaternion();
+let nextShadow = 0;
+
+function updateSun(now) {
+  // Ignore the subpixel tail of the damped orbit when deciding to refresh early.
+  if (now < nextShadow && shadowFocus.distanceToSquared(state.focus) <= 1 &&
+      shadowCamera.distanceToSquared(camera.position) < 0.25 &&
+      Math.abs(shadowRotation.dot(camera.quaternion)) > 0.99996) return;
+  nextShadow = now + 125;
+  shadowFocus.copy(state.focus);
+  shadowCamera.copy(camera.position);
+  shadowRotation.copy(camera.quaternion);
+  renderer.shadowMap.needsUpdate = true;
   sun.target.position.copy(state.focus);
   camScratchSunPos.copy(state.focus).add(camScratchSun);
   sun.position.copy(camScratchSunPos);
@@ -6301,26 +6802,30 @@ function updateSun() {
   }
 }
 
+const cameraFloorRef = new THREE.Vector3();
+let cameraFloorVersion = -1, cameraFloorY = -Infinity;
+
 function clipCamAboveFloorAndCut(pos) {
   const minTargetGap = state.camPreset === "shoulder" ? 1.4 : 3.0;
   pos.y = Math.max(pos.y, cam.target.y + minTargetGap);
   if (state.look === "model" && (state.walls === "cut" || state.walls === "solid" || state.walls === "ghost") && state.camPreset !== "shoulder") {
     pos.y = Math.max(pos.y, vmapClip.constant + 1.4);
   }
-  const targets = tileGroup.children.length ? tileGroup.children : (modelFloorGroup.children.length ? modelFloorGroup.children : terrainGroup.children);
-  if (targets.length && (cameraRayTick & 3) === 0) {
+  const { snap, terrain } = rayMeshes();
+  const targets = snap.length ? snap : terrain;
+  if (!targets.length) return;
+  const movedSq = cameraFloorRef.distanceToSquared(pos);
+  if (cameraFloorVersion !== groundVersion || movedSq > 1 || (perfStats.frameCount % 4 === 0 && movedSq > 0.01)) {
+    cameraFloorVersion = groundVersion;
+    cameraFloorRef.copy(pos);
     floorOrigin.set(pos.x, pos.y + 6, pos.z);
     floorRay.set(floorOrigin, floorDir);
     floorRay.far = 30;
     floorHits.length = 0;
-    floorRay.intersectObjects(targets, true, floorHits);
-    for (let i = 0; i < floorHits.length; i++) {
-      const h = floorHits[i];
-      if (pos.y < h.point.y + (state.camPreset === "shoulder" ? 1.8 : 2.5)) {
-        pos.y = h.point.y + (state.camPreset === "shoulder" ? 1.8 : 2.5);
-      }
-    }
+    floorRay.intersectObjects(targets, false, floorHits);
+    cameraFloorY = floorHits.length ? floorHits[0].point.y : -Infinity;
   }
+  pos.y = Math.max(pos.y, cameraFloorY + (state.camPreset === "shoulder" ? 1.8 : 2.5));
 }
 
 function placeCamera(dt) {
@@ -6345,7 +6850,7 @@ function placeCamera(dt) {
 // pickUnit selects the unit nearest a click on screen: projecting every marker is cheaper and steadier than
 // raycasting sprites, and it works for a unit whose model is only a figure.
 function unitAt(e) {
-  const rect = canvas.getBoundingClientRect();
+  const rect = canvasRect;
   const x = e.clientX - rect.left, y = e.clientY - rect.top;
   let best = null, bestD = 44;
   camera.updateMatrixWorld();
@@ -6436,6 +6941,7 @@ function updateStatusPill() {
 }
 
 function applyAnswer(raw) {
+  invalidate();
   const ans = Core.normalizeAnswer(raw);
   state.answer = ans;
   const now = performance.now();
@@ -6445,6 +6951,11 @@ function applyAnswer(raw) {
   if (!isDemo && map != null && map !== state.map) {
     state.map = map;
     state.sceneKey = "";
+    state.scene = null;
+    state.navmeshGone = false;
+    state.focusSet = state.cutPlaneInit = false;
+    resetCamVel();
+    liveInterp.clear();
     removeMarkers();
     clearNavTiles();
     clearVmap();
@@ -6452,7 +6963,7 @@ function applyAnswer(raw) {
     state.vmapGone = false;
     loadScene3D(map);
     loadVmap(map);
-    loadScene(state.focus);
+    applyLook();
   }
   let units = [];
   let frameEvents = ans.events;
@@ -6506,9 +7017,10 @@ function applyAnswer(raw) {
   state.agentUnit = agent;
   if (!state.focusSet && sceneUnitsArr.length > 0) {
     const fU = followedUnit();
-    const af0 = fU ? null : Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: "fight" });
+    const af0 = fU ? null : Core.computeAutoFrame(sceneUnitsArr, autoFrameOffset, { mode: state.followMode });
     if (fU) {
       state.focus.set(fU.x, fU.y + 1.5, fU.z);
+      cam.target.copy(state.focus);
       state.cutPlaneY = fU.y;
       state.fightFloorY = fU.y;
       state.cutPlaneInit = true;
@@ -6572,12 +7084,13 @@ function scheduleNextPoll(delayMs) {
 async function pollLive(gen) {
   if (gen == null) gen = state.liveGen;
   if (state.mode !== "live" || state.polling || gen !== state.liveGen) return;
+  if (state.paused) { scheduleNextPoll(); return; }
   state.polling = true;
   state.ctrl = new AbortController();
   const timer = setTimeout(() => state.ctrl.abort(), 5000);
   try {
     const ans = await getJSON(Core.liveURL(state.agent), state.ctrl.signal);
-    if (gen !== state.liveGen || state.mode !== "live") return;
+    if (gen !== state.liveGen || state.mode !== "live" || state.paused) return;
     const recvEpoch = Date.now();
     let frameAge = 0;
     if (ans && ans.age_ms != null && Number.isFinite(+ans.age_ms)) {
@@ -6592,8 +7105,8 @@ async function pollLive(gen) {
     }
     applyAnswer(ans);
   } catch (err) {
-    if (err && err.name === "AbortError") return;
-    if (gen !== state.liveGen || state.mode !== "live") return;
+    if (err?.name === "AbortError") return;
+    if (gen !== state.liveGen || state.mode !== "live" || state.paused) return;
     const holdAlive = markers.size > 0 && state.lastFrameRecvEpoch > 0 && (Date.now() - state.lastFrameRecvEpoch) < 15000;
     setStatus(Core.statusText("live", "no-serve", String(err.message || err), state.map), !holdAlive);
     if (!holdAlive) {
@@ -6608,17 +7121,22 @@ async function pollLive(gen) {
     updateStatusPill();
   } finally {
     clearTimeout(timer);
-    state.polling = false;
-    state.lastPoll = performance.now();
-    if (state.mode === "live" && gen === state.liveGen) scheduleNextPoll(POLL_MS);
+    if (state.mode === "live" && gen === state.liveGen) {
+      state.polling = false;
+      state.lastPoll = performance.now();
+      scheduleNextPoll(POLL_MS);
+    }
   }
 }
 
 async function loadReplay(name) {
+  if (!name) return;
+  const gen = ++state.liveGen;
   state.record = name;
   setStatus("Loading the run record…", false);
   try {
     const ans = await getJSON(Core.replayURL(name));
+    if (gen !== state.liveGen) return;
     const norm = Core.normalizeAnswer(ans);
     state.timeline = Core.newTimeline(norm.duration);
     state.replayFrames = norm.frames;
@@ -6642,10 +7160,12 @@ async function loadReplay(name) {
       state.focusSet = true;
     }
     await loadScene(state.focus);
+    if (gen !== state.liveGen) return;
     applyAnswer(ans);
     const notes = norm.notes.length ? " · " + norm.notes.join(" · ") : "";
     setStatus(Core.statusText("replay", "live", "", state.map) + notes, false);
   } catch (err) {
+    if (gen !== state.liveGen) return;
     setStatus("Replay: " + String(err.message || err), true);
   }
 }
@@ -6719,6 +7239,7 @@ const overlay = Overlay.createOverlay(document, $("overlay"), {
     refreshOverlay(state.lastUnits, performance.now());
   },
   onHover(id) {
+    invalidate();
     state.hover = id || "";
     updateLabels();
   },
@@ -6743,6 +7264,29 @@ const overlay = Overlay.createOverlay(document, $("overlay"), {
     refreshOverlay(state.lastUnits, performance.now());
   },
 });
+const bossPanel = overlay.bossCard.parentElement || overlay.bossCard;
+if (typeof ResizeObserver !== "undefined") {
+  const observer = new ResizeObserver((entries) => {
+    if (entries.some((entry) => entry.target === canvas)) resize();
+    else { bossBounds = bossPanel.getBoundingClientRect(); invalidate(); }
+  });
+  observer.observe(canvas);
+  observer.observe(bossPanel);
+}
+// Capture delegated controls too, including overlay buttons and keyboard shortcuts.
+for (const event of ["click", "change", "input", "keydown", "keyup", "wheel", "pointerup"]) {
+  document.addEventListener(event, invalidate, true);
+}
+canvas.addEventListener("pointerleave", invalidate);
+document.addEventListener("visibilitychange", () => {
+  if (idleTimer !== null) clearTimeout(idleTimer);
+  idleTimer = null;
+  perfStats.lastActive = null;
+  frameDirty = true;
+  queueFrame();
+});
+window.addEventListener("resize", resize);
+
 if ($("followBanner")) {
   $("followBanner").addEventListener("click", () => resetToFightView());
 }
@@ -6898,6 +7442,7 @@ function syncElevationUI() {
 }
 
 function setElevationAuto() {
+  invalidate();
   state.elevMode = "auto";
   state.elevY = NaN;
   archUniforms.uManualBand.value = 0.0;
@@ -6907,6 +7452,7 @@ function setElevationAuto() {
 }
 
 function setElevationManual(val) {
+  invalidate();
   const y = Math.round((+val || 0) * 2) / 2;
   if (!Number.isFinite(y)) return;
   state.elevMode = "manual";
@@ -6949,6 +7495,7 @@ function setWallsMode(mode) {
 }
 
 function setCutHeight(val) {
+  invalidate();
   const h = Math.max(2, Math.min(15, +val || 6));
   state.cutHeight = h;
   state.cutHeightManual = true;
@@ -6983,37 +7530,55 @@ function setStatus(text, bad) {
   s.className = "v3d-status" + (bad ? " bad" : "");
 }
 
+function clearFeed() {
+  removeMarkers();
+  sceneUnitsArr.length = 0;
+  liveInterp.clear();
+  eventStore.clear();
+  castTimeline.clear();
+  fightMeterTracker.clear();
+  overlay.clearFight();
+  clearRunRoute();
+  drawPath([]);
+  targetLine.visible = false;
+  state.answer = null;
+  state.lastUnits = [];
+  state.hover = state.popoverUnitId = "";
+  resetCamVel();
+  state.focusSet = state.cutPlaneInit = false;
+  state.lastFrameMs = state.lastFrameRecvEpoch = state.lastFrameAgeMs = 0;
+  state.fightEndAtMs = 0;
+  state.fightEndState = "";
+  state.agentUnit = null;
+  state.paused = false;
+  refreshOverlay([], performance.now());
+}
+
 function setMode(mode) {
   if (state.ctrl) state.ctrl.abort();
   if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = 0; }
   state.liveGen++;
   state.polling = false;
-  state.paused = false;
   state.mode = mode === "replay" ? "replay" : (mode === "demo" ? "demo" : "live");
   $("timelinebox").hidden = state.mode !== "replay";
   $("agentbox").hidden = state.mode !== "live";
   $("recordbox").hidden = state.mode !== "replay";
   const isDungeonDemo = state.mode === "demo" && state.demoLayout === "dungeon";
   ensureDemoArena(state.mode === "demo" && !isDungeonDemo);
-  removeMarkers();
-  liveInterp.clear();
-  eventStore.clear();
-  castTimeline.clear();
-  fightMeterTracker.clear();
+  clearFeed();
+  clearScene3D();
   clearNavTiles();
   clearVmap();
-  clearRunRoute();
+  state.map = state.scene = null;
+  state.timeline = Core.newTimeline(0);
+  state.timeline.playing = false;
+  state.replayFrames = [];
+  $("timeline").value = $("timeline").max = "0";
+  $("follow").checked = state.camPreset !== "free";
+  applyLook();
   state.vmapMap = null;
   state.vmapGone = false;
-  state.fightEndAtMs = 0;
-  state.fightEndState = "";
-  state.lastFrameMs = 0;
-  state.lastFrameRecvEpoch = 0;
-  state.lastFrameAgeMs = 0;
-  state.agentUnit = null;
   state.sceneKey = "";
-  state.focusSet = false;
-  state.cutPlaneInit = false;
   state.followMode = initFollowMode;
   state.followUnitId = "";
   if (wantFollowParam && initFollowLower !== "fight" && initFollowLower !== "party") {
@@ -7037,7 +7602,9 @@ function setMode(mode) {
     const gen = state.liveGen;
     loadAgents().then(() => { if (state.mode === "live" && gen === state.liveGen) pollLive(gen); });
   } else {
+    const gen = state.liveGen;
     loadRecords().then(() => {
+      if (gen !== state.liveGen) return;
       const name = state.record || $("record").value;
       if (name) loadReplay(name); else setStatus("Pick a run record to replay", true);
     });
@@ -7051,16 +7618,16 @@ $("agent").addEventListener("change", (e) => {
   state.liveGen++;
   state.polling = false;
   state.agent = e.target.value;
+  state.pendingFollowQuery = "";
+  clearFeed();
+  if (state.followMode === "unit") clearUnitFollow();
   pollLive(state.liveGen);
 });
 $("record").addEventListener("change", (e) => loadReplay(e.target.value));
-$("play").addEventListener("click", () => {
-  state.timeline = Core.playPause(state.timeline);
-  $("play").textContent = state.timeline.playing ? "Pause" : "Play";
-  state.paused = !state.timeline.playing;
-});
+$("play").addEventListener("click", togglePause);
 $("speed").addEventListener("change", (e) => { state.timeline = Core.setRate(state.timeline, e.target.value); });
 $("timeline").addEventListener("input", (e) => {
+  if (!state.replayFrames.length) return;
   state.timeline = Core.seek(state.timeline, parseFloat(e.target.value));
   if (state.timeline.ended) $("play").textContent = "Play";
   applyAnswer(state.answer);
@@ -7089,19 +7656,11 @@ if ($("quality")) {
   $("quality").value = state.qualityPref;
   $("quality").addEventListener("change", (e) => {
     const q = Core.normalizeQuality(e.target.value);
-    state.qualityPref = q;
-    state.qualityLocked = q !== "auto";
     try { localStorage.setItem("fa-dash3d-quality", q); } catch (_) {}
-    if (q === "auto") {
-      perfStats.samples.length = 0;
-      perfStats.decided = false;
-      applyQualityTier("medium", false);
-    } else {
-      applyQualityTier(q, false);
-    }
+    applyQualityTier(q);
   });
 }
-applyQualityTier(state.quality, state.qualityPref !== "auto");
+applyQualityTier(state.qualityPref);
 
 const params = new URLSearchParams(location.search);
 const wantLook = params.get("look");
@@ -7129,11 +7688,33 @@ let nextScene = 0;
 let nextHud = 0;
 let fpsFrames = 0;
 let fpsLastAt = performance.now();
+const effects = [fctPool, tracerPool, flashPool, healPool];
+function hasMotion(now) {
+  if (motionPending || (state.mode === "replay" && state.timeline.playing) || (state.camPreset === "free" && state.keys.size) || routeState.currentPin ||
+      (state.mode === "demo" && !state.paused) ||
+      (!state.paused && state.answer?.state === "live" && liveInterp.moving(now))) return true;
+  for (const pool of effects) for (const fx of pool) if (fx.active) return true;
+  for (const u of sceneUnitsArr) {
+    const r = markers.get(u.id);
+    if (!r) continue;
+    if (r.occVersion !== occlusionVersion || r.occGeometry !== geometryVersion ||
+        r.crown?.visible || r.totemPulse?.visible || r.actions[r.clip]?.isRunning() ||
+        (!u.dead && (u.cast || u.shape || r.ring.aggro)) ||
+        (!state.paused && (r.smoothSpeed > 0.02 || (u.dead ? r.fallT < 1 : r.isHover || r.wingL))) ||
+        (r.vis.targetX != null && Math.abs(r.vis.x - r.vis.targetX) + Math.abs(r.vis.z - r.vis.targetZ) > 0.001) ||
+        Math.abs(r.ring.floor.target - r.ring.floor.offset) > 0.001) return true;
+  }
+  return false;
+}
+
 function tick() {
+  rafPending = false;
+  if (document.visibilityState === "hidden") return;
   const frameT0 = performance.now();
   const dt = Math.min(0.1, clock.getDelta());
   const now = frameT0;
-  fpsFrames++;
+  const dirty = frameDirty;
+  frameDirty = motionPending = false;
   if (now - fpsLastAt >= 500) {
     const fpsEl = $("fps");
     if (fpsEl) fpsEl.textContent = Math.round((fpsFrames * 1000) / (now - fpsLastAt)) + " FPS";
@@ -7148,7 +7729,7 @@ function tick() {
         applyAnswer(state.demoFeed.frameAt(state.demoSimSec, Date.now()));
       }
     }
-  } else if (state.timeline.playing) {
+  } else if (state.mode === "replay" && state.timeline.playing) {
     state.timeline = Core.advance(state.timeline, dt);
     $("timeline").value = String(state.timeline.t);
     $("clock").textContent = state.timeline.t.toFixed(1) + " / " + state.timeline.duration.toFixed(1) + " s";
@@ -7193,10 +7774,9 @@ function tick() {
       if (state.index) refreshScene3D();
       applyCutaway();
     }
-    updateSun();
+    applyModelToggle();
     updateStatusPill();
   }
-  placeCamera(dt);
   // Smoothly lerp cut-away plane & depth fog to manual elevation band or Auto (followed unit / Fight floor Y).
   const fUnit = followedUnit();
   const autoFloorY = fUnit ? fUnit.y : (Number.isFinite(state.fightFloorY) ? state.fightFloorY : state.partyMedianY);
@@ -7207,12 +7787,17 @@ function tick() {
   } else {
     state.cutPlaneY += (targetFloorY - state.cutPlaneY) * Math.min(1, dt * 7);
   }
+  if (Math.abs(targetFloorY - state.cutPlaneY) > 0.001) motionPending = true;
   maybeRefreshLocalElevation();
   updateAutoCutHeight(now);
-  vmapClip.constant = state.cutPlaneY + activeCutHeight();
+  const clip = state.cutPlaneY + activeCutHeight();
+  if (Math.abs(vmapClip.constant - clip) > 0.001) invalidate();
+  vmapClip.constant = clip;
   archUniforms.uCutY.value = vmapClip.constant;
   archUniforms.uFocusFloorY.value = state.cutPlaneY;
   syncElevationUI();
+  placeCamera(dt);
+  updateSun(now);
   sizeOverheads();
   updateRings(now);
   updateOwnerTethers();
@@ -7222,45 +7807,23 @@ function tick() {
   tickRouteArrows(now);
   updateFCT(dt);
   fadeOccluders(now);
-  postPipeline.renderFrame();
+  const wasActive = animating;
+  animating = hasMotion(now);
+  // Idle breathing, aura timers and staggered floor checks share the slow wake-up.
+  if (dirty || frameDirty || wasActive || animating || markers.size) {
+    postPipeline.renderFrame();
+    fpsFrames++;
+    perfStats.frameCount++;
+  }
   if (typeof window.__v3dPendingSwatch === "function") {
     const fn = window.__v3dPendingSwatch;
     window.__v3dPendingSwatch = null;
     fn();
   }
   const renderMs = performance.now() - frameT0;
-  perfStats.lastRenderMs = renderMs;
-  perfStats.frameCount++;
-  // Auto-benchmark initial smooth frames (skip frames 1-4 warmup and outlier scene-load stalls > 350 ms)
-  if (perfStats.frameCount > 4 && renderMs < 350) {
-    perfStats.samples.push(renderMs);
-    if (perfStats.samples.length > 24) perfStats.samples.shift();
-    const sorted = perfStats.samples.slice().sort((a, b) => a - b);
-    perfStats.medianMs = sorted[Math.floor(sorted.length * 0.5)] || renderMs;
-    let sum = 0;
-    for (let i = 0; i < perfStats.samples.length; i++) sum += perfStats.samples[i];
-    perfStats.avgMs = sum / perfStats.samples.length;
-    if (state.qualityPref === "auto" && !state.qualityLocked) {
-      if (!perfStats.decided && perfStats.samples.length >= 10) {
-        perfStats.decided = true;
-        applyQualityTier(Core.pickQualityForFrameMs(perfStats.medianMs), true);
-      } else if (perfStats.decided) {
-        if (renderMs > 85) {
-          perfStats.slowStreak++;
-          if (perfStats.slowStreak >= 18) {
-            perfStats.slowStreak = 0;
-            const down = state.quality === "high" ? "medium" : "low";
-            if (down !== state.quality) applyQualityTier(down, true);
-          }
-        } else {
-          perfStats.slowStreak = 0;
-        }
-      }
-    }
-  }
-  // Yield cleanly to network/timer callbacks when software rendering runs < 20 FPS.
-  if (renderMs > 50) setTimeout(() => requestAnimationFrame(tick), 24);
-  else requestAnimationFrame(tick);
+  sampleFrame(now, renderMs, animating);
+  if (animating || frameDirty) queueFrame();
+  else idleTimer = setTimeout(() => { idleTimer = null; queueFrame(); }, 100);
 }
 tick();
 
@@ -7271,7 +7834,8 @@ window.__v3dTest = {
       qualityPref: state.qualityPref,
       quality: state.quality,
       avgFrameMs: +perfStats.avgMs.toFixed(2),
-      medianFrameMs: +perfStats.medianMs.toFixed(2),
+      medianFrameMs: perfStats.samples.slice().sort((a, b) => a - b)[perfStats.samples.length >> 1] || 0,
+      autoLevel: state.autoLevel,
       lastRenderMs: +perfStats.lastRenderMs.toFixed(2),
       frames: perfStats.frameCount,
       drawCalls: perfStats.worldCalls || renderer.info.render.calls,
@@ -7282,18 +7846,17 @@ window.__v3dTest = {
   },
   setQuality(q) {
     const nq = Core.normalizeQuality(q);
-    state.qualityPref = nq;
-    state.qualityLocked = nq !== "auto";
-    if ($("quality")) $("quality").value = nq;
-    applyQualityTier(nq === "auto" ? "medium" : nq, false);
+    applyQualityTier(nq);
     return state.quality;
   },
   setHover(id) {
+    invalidate();
     state.hover = id || "";
     updateLabels();
     updateOwnerTethers();
   },
   setZoomMult(mult) {
+    invalidate();
     state.zoomMult = Math.max(0.4, Math.min(3.5, +mult || 1.0));
   },
   setSimSec(sec) {
@@ -7310,6 +7873,7 @@ window.__v3dTest = {
     return out;
   },
   runSwatchCheck() {
+    invalidate();
     return new Promise((resolve) => {
       const specs = [
         ["warrior", Core.CLASS_COLORS.warrior, false],
@@ -7368,6 +7932,7 @@ window.__v3dTest = {
           rows.push({ name, target: hex, rendered, rgb: [px[0], px[1], px[2]], targetRgb: [tr, tg, tb], maxDiff });
         }
         scene.remove(swGroup);
+        invalidate();
         swGeo.dispose();
         for (const mt of swMats) mt.dispose();
         resolve(rows);

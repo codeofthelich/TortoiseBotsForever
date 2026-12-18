@@ -12,6 +12,8 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/TravelValues.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
+#include "playerbot/policy/travel/TravelInstancePolicy.h"
+#include "Map.h"
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/HireQuestPolicy.h"
 #include <iomanip>
@@ -574,12 +576,24 @@ bool ChooseRpgTargetAction::TravelJourneyInFlight(PlayerbotAI* ai)
     if (ai::TbTravelBlocksRpg(travelTarget->IsTbPinned()))
         return true;
 
+    // A gather arrival works a node, not an RPG NPC; holding RPG on WORK keeps
+    // choose/move-to-rpg (5.0) from walking the bot off the node.
+    if (travelTarget->GetStatus() == TravelStatus::TRAVEL_STATUS_WORK &&
+        GatherTravelDestination::AsNode(travelTarget->GetDestination()) != nullptr)
+        return true;
+
     return travelTarget->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK;
 }
 
 bool ChooseRpgTargetAction::isUseful()
 {
     if (!ai->AllowActivity(RPG_ACTIVITY))
+        return false;
+
+    Map* map = bot->GetMap();
+    bool const inInstance = map && (map->IsDungeon() || map->IsRaid());
+    if (ai::CompanionFieldErrandBlockedByInstance(ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr,
+            inInstance, bot->IsInCombat()))
         return false;
 
     // An order leg owns the bot's walk: rpg errands (vendor, explore, social)

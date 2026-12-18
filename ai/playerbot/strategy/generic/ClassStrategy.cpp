@@ -1,8 +1,88 @@
 
 #include "playerbot/playerbot.h"
 #include "ClassStrategy.h"
+#include "playerbot/WandPolicy.h"
+#include "playerbot/strategy/actions/GenericSpellActions.h"
+#include "playerbot/strategy/triggers/GenericTriggers.h"
+#include "playerbot/ServerFacade.h"
+#include "host/TbSpellHelpers.h"
+#include "SpellMgr.h"
 
 using namespace ai;
+
+namespace
+{
+bool WandCanShootTarget(PlayerbotAI* ai, Player* bot, Unit* target)
+{
+    if (!ai || !bot || !target || target == bot || !target->IsAlive() || target->GetMapId() != bot->GetMapId())
+        return false;
+    if (!HasWandEquipped(bot))
+        return false;
+    SpellInfo const* const info = sSpellMgr->GetSpellInfo(WAND_SHOOT_SPELL_ID, DIFFICULTY_NONE);
+    if (!info)
+        return false;
+    float range = ai->GetRange("spell");
+    float spellRange = 0.0f;
+    if (ai->GetSpellRange("shoot", &spellRange))
+        range = spellRange;
+    bool const inReach = SpellInCastReach(ai, bot, target, "shoot", range, info);
+    return WandCanShoot(true, true, sServerFacade.IsWithinLOSInMap(bot, target), inReach);
+}
+
+bool ManaDamageSpell(Player* bot, SpellInfo const* info)
+{
+    if (!bot || !info || TbSpellHelpers::PowerType(info) != POWER_MANA ||
+        TbSpellHelpers::PowerCost(info, bot) == 0)
+        return false;
+    for (size_t i = 0; i < std::min<size_t>(MAX_EFFECT_INDEX, info->GetEffects().size()); ++i)
+    {
+        SpellEffectInfo const& eff = info->GetEffects()[i];
+        if (eff.Effect == SPELL_EFFECT_SCHOOL_DAMAGE)
+            return true;
+        if (eff.Effect == SPELL_EFFECT_APPLY_AURA && eff.ApplyAuraName == SPELL_AURA_PERIODIC_DAMAGE)
+            return true;
+    }
+    return false;
+}
+}
+
+float WandManaMultiplier::GetValue(Action* action)
+{
+    if (!action)
+        return 1.0f;
+    Player* const bot = ai->GetBot();
+    if (!bot || !IsWandCasterClass(bot->GetClass()))
+        return 1.0f;
+    CastSpellAction* const cast = dynamic_cast<CastSpellAction*>(action);
+    if (!cast || dynamic_cast<CastHealingSpellAction*>(action) || dynamic_cast<CastShootAction*>(action))
+        return 1.0f;
+    SpellInfo const* const info = sSpellMgr->GetSpellInfo(cast->GetSpellID(), DIFFICULTY_NONE);
+    if (!ManaDamageSpell(bot, info) || !HasWandEquipped(bot))
+        return 1.0f;
+
+    bool const hasMana = bot->GetMaxPower(POWER_MANA) > 0;
+    bool const healer = ai->ContainsStrategy(STRATEGY_TYPE_HEAL);
+    bool const lowMana = WandLowMana(hasMana, AI_VALUE2(uint8, "mana", "self target"), healer,
+        sPlayerbotAIConfig.lowMana, sPlayerbotAIConfig.healerWandManaPct);
+    bool finish = false;
+    Unit* const current = AI_VALUE(Unit*, "current target");
+    if (current && current->IsAlive() && !bot->GetGroup())
+        finish = FinishWithWand(true, current->GetHealth(), WandAverageDamage(bot));
+    if (!lowMana && !finish)
+        return 1.0f;
+    if (finish && !lowMana)
+    {
+        Unit* const target = action->GetTarget();   // Action::GetTarget is public; CastSpellAction narrows it to protected
+        if (target && target != current)
+            return 1.0f;
+    }
+    // A wand that really cannot shoot (no usable wand, live target, line of
+    // sight or reach) must not veto the nuke. Do not ask the shoot action's
+    // cast probe here: it answers NOT_READY during the bot's own GCD and
+    // would hand the turn to a mana nuke at low mana for a GCD after every cast.
+    bool const wandCanShoot = WandCanShootTarget(ai, bot, current);
+    return WandSuppressesNuke(lowMana, finish, true, wandCanShoot) ? 0.0f : 1.0f;
+}
 
 
 void ClassStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
@@ -27,7 +107,8 @@ void ClassStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 
     triggers.push_back(new TriggerNode(
         "invalid target",
-        NextAction::array(0, new NextAction("select new target", ACTION_EMERGENCY), NULL)));
+        NextAction::array(0, new NextAction("select new target", ACTION_EMERGENCY),
+            new NextAction("reach leader", ACTION_EMERGENCY - 1.0f), NULL)));
 
     triggers.push_back(new TriggerNode(
         "mounted",
@@ -44,6 +125,11 @@ void ClassStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode(
         "combat stuck",
         NextAction::array(0, new NextAction("unstuck", ACTION_IDLE), NULL)));
+}
+
+void ClassStrategy::InitCombatMultipliers(std::list<Multiplier*>& multipliers)
+{
+    multipliers.push_back(new WandManaMultiplier(ai));
 }
 
 void ClassStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)

@@ -11,6 +11,7 @@ namespace player { struct OwnerScope; }
 namespace autogear
 {
 
+bool IsEnabled();
 bool HandleBotAutogear(Player* caller, bool callerGm, player::OwnerScope const& scope, std::string_view tail);
 // `.bot regear <bot|all>`: a fresh varied draw over the companion's kit, with the same strength guards.
 bool HandleBotRegear(Player* caller, bool callerGm, player::OwnerScope const& scope, std::string_view tail);

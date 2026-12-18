@@ -138,6 +138,13 @@ class Wiring(unittest.TestCase):
         self.assertIn("TortoiseBots::slice::hybrid::PlanTankOrder(", self.orders)
 
 
+    def test_fill_claims_are_queryable_by_player(self):
+        # #1270: the commander bind asks whether this fill still claims a bot for the caller's entry.
+        self.assertIn("bool FillClaimsBotFor(ObjectGuid const& player, ObjectGuid const& bot);", self.header)
+        self.assertIn("bool FillClaimsBotFor(ObjectGuid const& player, ObjectGuid const& bot)", self.service)
+        self.assertIn("S().entries.find(player.GetCounter())", self.service)
+        self.assertIn("claim.bot == bot", self.service)
+
     def test_claims_are_brought_into_the_players_instance(self):
         # A claim outside its player's dungeon copy is brought in after the fill, through the same group-summon service `.bot summon`
         # uses (requireMaster off: the fill bot is grouped, not the requester's own bot; joinDestParty claims an unowned copy).

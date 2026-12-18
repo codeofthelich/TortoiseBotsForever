@@ -34,7 +34,7 @@ namespace ai
         // The nearest a target may stand for GetRangedOpeningRange's opener to land: a "shoot" pull's dead zone (the
         // shoot spell's own minimum range, else 8 yd, as GetRangedBlocker's TooClose reads it; inside it GetPullActionName
         // turns the pull into a melee `reach pull`); 0 for a spell pull. The wait's walker pull reads it
-        // (Facts::leadShotMinYd).
+        // (Facts::waitWalkerShotMinYd).
         float GetRangedOpeningMinRange() const;
 
         virtual std::string GetPreActionName() const;

@@ -1181,7 +1181,13 @@ public:
     // a leftover delay (teleport grace, failed cast, blocked tick) stall the
     // command's next step. The pull commands need it - they force one tick
     // inline, but the pull itself continues on the bot's own ticks.
-    void ClearActionClock() { ResetAIInternalUpdateDelay(); }
+    void ClearActionClock() { ResetAIInternalUpdateDelay(); mealSleepSinceMs = 0; }
+    // A meal (food/drink item or cheat meal) just put the AI to sleep for
+    // durationMs: UpdateAI ends that sleep early when the bot is not seated on
+    // a meal aura after the grace (policy/combat/MealSleepPolicy.h).
+    void NoteMealSleep(uint32 durationMs);
+    uint32 mealSleepSinceMs = 0;
+    uint32 mealSleepUntilMs = 0;
     // Seated on a drink (true) or a food (false) aura.
     bool HasSeatedMeal(bool drink) const;
 
@@ -1456,6 +1462,9 @@ public:
     // the combat it may already have against that member; restore the stances once no such member is up. Runs every
     // update, before the engines: the core's PetAI target pick is not ours to refuse (see CharmedAllyParksPet).
     void UpdateCharmedAllyPetHold();
+    // Stop ongoing melee, Auto Shot / wand repeats and disallowed casts aimed at a charmed/possessed group member
+    // that this bot may no longer hit (below 30%, below 40% for non-sole-attackers, or non-auto-attacks below 40%).
+    void UpdateCharmedAllyAttackHold();
     // Whether that hold is up now: while it is, the hold owns the stance, so nothing flips a parked pet back.
     bool IsCharmPetHoldActive() const { return charmHoldActive_; }
 protected:

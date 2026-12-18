@@ -39,11 +39,11 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertIn("sLockStore.LookupEntry(info.GetLockId())", body)
         self.assertIn("lock->Type[i] == LOCK_KEY_SKILL", body)
         self.assertIn("GatherPurposeForLockSkill(uint32_t(SkillByLockType(LockType(lock->Index[i]))))", body)
-        # The trips' own key (decision after #641), default off, and gathering itself on (#641's sweep, default on).
+        # The trips' own key (decision after #641; default on since #1261 proved them live), and gathering itself on.
         on = function(HOST, "bool GatherTripsOn()")
-        self.assertIn('GetBoolDefault("TortoiseBots.World.GatherTrips", false)', on)
+        self.assertIn('GetBoolDefault("TortoiseBots.World.GatherTrips", true)', on)
         self.assertIn('GetBoolDefault("TortoiseBots.World.Professions", true)', on)
-        self.assertRegex(CONF, r"\nTortoiseBots\.World\.GatherTrips = 0\n")
+        self.assertRegex(CONF, r"\nTortoiseBots\.World\.GatherTrips = 1\n")
         self.assertRegex(CONF, r"\nTortoiseBots\.World\.Professions = 1\n")
         # The game-object loop of the native purpose map adds them; the loader builds GatherTravelDestination from them.
         go_loop = CORE[CORE.index("for (auto const& [entry, info] : sObjectMgr->GetGameObjectTemplates())"):]
@@ -516,7 +516,7 @@ class TravelGatherWiring(unittest.TestCase):
         self.assertLess(body.index("KeptAreaKey(position, key)"), body.index("judged->GetArea()"))
 
     def test_gather_trips_off_changes_nothing_from_dev(self):
-        # Decision on #473 after #641: with TortoiseBots.World.GatherTrips off (the default) nothing of the trips runs.
+        # Decision on #473 after #641: with TortoiseBots.World.GatherTrips off (default on since #1261) nothing of the trips runs.
         # No herb or ore destination exists (GameObjectPurposes adds none), so every gather-only branch in the shared code
         # (AsNode, the kept area, the arrival, the refresh exit) is never taken; the boot scan returns at once; and the
         # need answers no before the lock and before any log line, leaving the value to the compat answer as on dev.
@@ -574,6 +574,71 @@ class TravelGatherWiring(unittest.TestCase):
         fp = fp[:fp.index("\n}\n")]
         self.assertIn("for (std::size_t i = 0; i < count; ++i)", fp)
         self.assertNotIn("std::min(", fp)
+
+    def test_gather_trips_finish_arrival_and_gather(self):
+        # Issue #1261: gather trips keep a 5-min travel floor, flush the 1 s object cache in sight,
+        # tolerate pooled same-purpose nodes, queue the arrived node on WORK, hold RPG on WORK,
+        # and expire cleanly after WORK instead of sitting in 60 s cooldown.
+        set_status = function(MGR, "void TravelTarget::SetStatus(TravelStatus status)")
+        self.assertIn("ai::GatherTravelStatusMs(", set_status)
+        self.assertIn("GatherTravelDestination::AsNode(tDestination) != nullptr", set_status)
+
+        dest = function(MGR, "bool TravelTarget::IsDestinationActive()")
+        self.assertIn('playerContext->ClearValues("nearest game objects no los")', dest)
+        self.assertLess(dest.index('ClearValues("nearest game objects no los")'), dest.index("node->IsActiveAt("))
+
+        stands = function(HOST, "bool GatherNodeStandsAt(PlayerbotAI* ai, uint32_t goEntry, ai::WorldPosition const& spawn)")
+        self.assertIn("PurposeMap()", stands)
+        self.assertIn("kGatherMiningPurpose | kGatherHerbalismPurpose", stands)
+
+        check = function(MGR, "void TravelTarget::CheckStatus()")
+        self.assertIn('ClearValues("travel target working")', check)
+        self.assertIn("ai::ShouldExpireGatherNodeOnInactive(", check)
+        self.assertIn("ai::GatherWorkHasActiveWork(", check)
+        self.assertIn("if (isGatherWork && wPosition && wPosition->GetMapId() == bot->GetMapId())", check)
+
+        move = (ROOT / "ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp").read_text()
+        move_exec = function(move, "bool MoveToTravelTargetAction::Execute(Event& event)")
+        self.assertIn('ai->DoSpecificAction("add gathering loot", Event("travel"), true);', move_exec)
+
+        travel = (ROOT / "ai/playerbot/strategy/actions/TravelAction.cpp").read_text()
+        travel_exec = function(travel, "bool TravelAction::Execute(Event& event)")
+        self.assertIn('return ai->DoSpecificAction("add gathering loot", Event("travel"), true);', travel_exec)
+
+        rpg = (ROOT / "ai/playerbot/strategy/actions/ChooseRpgTargetAction.cpp").read_text()
+        rpg_flight = function(rpg, "bool ChooseRpgTargetAction::TravelJourneyInFlight(PlayerbotAI* ai)")
+        self.assertIn("GatherTravelDestination::AsNode(travelTarget->GetDestination()) != nullptr", rpg_flight)
+
+        add_loot = (ROOT / "ai/playerbot/strategy/actions/AddLootAction.cpp").read_text()
+        add_gather = function(add_loot, "bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)")
+        self.assertIn("ai::GatherHostileCheckRadius(arrivedGatherTrip, companion)", add_gather)
+
+        loot = (ROOT / "ai/playerbot/strategy/actions/LootAction.cpp").read_text()
+        do_loot = function(loot, "bool OpenLootAction::DoLoot(LootObject& lootObject)")
+        self.assertIn("if (lootObject.skillId != SKILL_NONE)\n        ai->RemoveShapeshift();", do_loot)
+
+    def test_only_spawns_that_stand_are_walked_to(self):
+        # #1261: nearly every herb/ore spawn is pooled; a pool keeps a few members up, so most static spawn points are
+        # empty. The pick, the gather-need probe and the walking trip all ask the map's pool and respawn state.
+        live = function(HOST, "bool GatherSpawnLive(Player* bot, ai::WorldPosition const& spawn)")
+        self.assertIn("map->GetPoolData().IsSpawnedObject<GameObject>(ref.spawnId)", live)
+        self.assertIn("map->GetGORespawnTime(ref.spawnId)", live)
+        self.assertIn("tbhost::guild_order_farm::FarmNodeLive(", live)
+        self.assertIn("return !any;", live)
+        self.assertIn("if (!GatherSpawnLive(bot, *position))\n                        return false;", HOST)
+        self.assertIn('++rejects["notspawned"];', CHOOSER)
+        self.assertIn("!tbhost::travel::GatherSpawnLive(bot, *position)", CHOOSER)
+        active = function(MGR, "bool GatherTravelDestination::IsActiveAt(Player* bot, const PlayerTravelInfo& info, WorldPosition const* point) const")
+        self.assertIn("if (out && point && GetEntry() <= 0 && !tbhost::travel::GatherSpawnLive(bot, *point))", active)
+
+    def test_arrived_bot_opens_the_node_like_a_player(self):
+        # #1261: lock rows are alternatives (Spell::CanOpenLock), and the server's spell LOS ignores M2 models.
+        stack = (ROOT / "ai/playerbot/LootObjectStack.cpp").read_text()
+        self.assertIn("ai::LockKeyItemBlocks(reqItem != 0, reqItem && bot->HasItemCount(reqItem, 1), skillId != SKILL_NONE)", stack)
+        add_loot = (ROOT / "ai/playerbot/strategy/actions/AddLootAction.cpp").read_text()
+        add_gather = function(add_loot, "bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)")
+        self.assertIn("wo->IsWithinDistInMap(bot, INTERACTION_DISTANCE) ||", add_gather)
+        self.assertIn("bot->IsWithinLOSInMap(wo, LINEOFSIGHT_CHECK_VMAP, VMAP::ModelIgnoreFlags::M2)", add_gather)
 
 
 if __name__ == "__main__":

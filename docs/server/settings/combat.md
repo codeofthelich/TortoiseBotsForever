@@ -25,7 +25,8 @@ The bot engine reads `aiplayerbot.conf` once, when it first starts a bot. A chan
 | [`AiPlayerbot.CriticalHealth`](#aiplayerbotcriticalhealth) | `20` | Health percentage treated as an emergency, triggering survival abilities. |
 | [`AiPlayerbot.LowHealth`](#aiplayerbotlowhealth) | `50` | Health percentage that triggers the healer's heavy heals. |
 | [`AiPlayerbot.MediumHealth`](#aiplayerbotmediumhealth) | `70` | Health percentage that triggers upkeep heals. |
-| [`AiPlayerbot.LowMana`](#aiplayerbotlowmana) | `15` | Mana percentage where casters recover mana instead of spending it. |
+| [`AiPlayerbot.LowMana`](#aiplayerbotlowmana) | `15` | Mana percentage where casters recover mana instead of spending it; wand casters also switch to the wand below it. |
+| [`AiPlayerbot.HealerWandManaPct`](#aiplayerbothealerwandmanapct) | `15` | Healer reserve below which a healer carries the wand instead of spending mana on damage. |
 | [`AiPlayerbot.MediumMana`](#aiplayerbotmediummana) | `40` | Mana percentage where bots get careful with expensive abilities. |
 | [`AiPlayerbot.PoolMeleeHoldGround`](#aiplayerbotpoolmeleeholdground) | `0` | Pool warriors and rogues break off a losing fight; `1` makes them hold. |
 | [`AiPlayerbot.FollowDistance`](#aiplayerbotfollowdistance) | `1.5` | Following distance in yards, on foot, in the open world. |
@@ -110,7 +111,18 @@ Mana percentage where casters stop spending and recover instead.
 <details>
 <summary>How it works in detail</summary>
 
-Below this line the "low mana" trigger fires: mages use *Evocation* and warlocks use *Life Tap*.
+Below this line the "low mana" trigger fires: mages use *Evocation* and warlocks use *Life Tap*. For wand casters (mage, priest, warlock) it is also the DPS wand threshold: below it the wand is the main damage, mana is kept for heals, shields, *Fear* and *Polymorph*, and mana-costing damage spells yield to the wand. In a group the healer priest uses `AiPlayerbot.HealerWandManaPct` instead.
+
+</details>
+
+### `AiPlayerbot.HealerWandManaPct`
+Healer reserve below which a healer carries the wand instead of spending mana on damage.
+**Default:** `15` · **Values:** `0` to `100` percent · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The healer variant of the wand-mana threshold. A heal-spec priest wands while nobody needs a heal, and below this reserve the wand is also allowed when a party member needs healing (the healer has no mana left to spend). Heals, shields and other emergency spells still outrank the wand, and off-spec damage spells do not spend mana below the line. `0` disables the healer wand threshold.
 
 </details>
 
@@ -193,7 +205,9 @@ How far in yards a bot stays responsive to its leader and to combat calls.
 <details>
 <summary>How it works in detail</summary>
 
-Several follow and movement checks use this radius to decide that a bot is far behind: past it, a follower can mount up to catch up (see [`AiPlayerbot.BoostFollow`](party.md#aiplayerbotboostfollow)), and a long walk's path is shortened where it safely can be.
+Several follow and movement checks use this radius to decide that a bot is far behind: past it, a follower can mount up to catch up (see [`AiPlayerbot.BoostFollow`](party.md#aiplayerbotboostfollow)), and a long walk's path is shortened where it safely can.
+
+When the bot's master, group leader or party tank is in combat on the same map and instance, that member's attackers count for the bot out to this radius instead of `AiPlayerbot.SightDistance`, and a healer's heal-target pick reaches the tank out to this radius so the healer can walk into heal range. A stay, hold or passive order still takes precedence: the bot does not join the distant fight.
 
 </details>
 
@@ -373,7 +387,7 @@ Lowest bot level that accepts a duel.
 <details>
 <summary>How it works in detail</summary>
 
-A bot accepts a duel when it is alive, out of combat and at least this level. A challenger other than the bot's own real player master must also leave the bot at 90 % health or more; the master is accepted at any health. A bot that belongs to a player's setup — grouped with or commanded by a real player, or driven by a `.tb run` — neither challenges nor accepts another bot's duel, so a test party being geared or lined up is not pulled into one; a real player may still challenge it. Two bots of one group never duel each other, even a party with no real player in it, and a duel already running between members of a party ends when `.tb party` forms it or `.tb tele party` moves it. A free world bot with none of these keeps the duel flavour.
+A bot accepts a duel when it is alive, out of combat and at least this level. A challenger other than the bot's own real player master must also leave the bot at 90 % health or more; the master is accepted at any health. A bot that belongs to a player's setup — grouped with or commanded by a real player, or driven by a `.tb run` — neither challenges nor accepts another bot's duel, so a test party being geared or lined up is not pulled into one; a real player may still challenge it. Two bots of one group never duel each other, even a party with no real player in it, and a duel already running between members of a party ends when `.tb party` forms it or `.tb tele party` moves it. A free world bot with none of these keeps the duel flavour. Bot-vs-bot duels anywhere dueling is allowed are limited to the global share set by `TortoiseBots.World.DuelPercent` (default 25, both challenger and target must be selected, independent of `TortoiseBots.World.CapitalErrands`); a challenge from a real player is unaffected.
 
 The bot attacks its opponent with its normal kit. A duel never kills: the core leaves the loser at 1 health. The level comes from `aiplayerbot.conf`, the file the bot engine reads (not `worldserver.conf`).
 
