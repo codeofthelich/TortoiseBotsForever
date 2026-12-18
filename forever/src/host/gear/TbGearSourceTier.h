@@ -16,7 +16,8 @@ bool SourceGateAllows(uint32 itemId);
 // SourceGateAllows plus the quest-only level rule: a reward whose only source is a quest more than a couple of levels
 // above the bot is gear the bot's own level could not realistically have earned.
 bool SourceGateAllowsAtLevel(uint32 itemId, uint32 botLevel);
-// Offer classification for the auction buyer: PvP items (flag or a PvP set sibling) and raid-only gear
+// Offer classification for the auction buyer: PvP items (flag, a PvP set sibling, an honor/mark vendor row or a
+// battleground-faction requirement) and raid-only gear
 // (the source index's only known source is a raid), independent of the source gate's whitelist rules.
 bool GearItemIsPvp(uint32 itemId);
 bool GearItemIsRaid(uint32 itemId);

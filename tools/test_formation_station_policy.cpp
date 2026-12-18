@@ -33,10 +33,19 @@ static bool Near(float a, float b, float eps = 1e-4f)
 // One tick of the engine: the trigger stamps the slot and the verdict, and a
 // wanted walk is sent at once (the action reports it back).
 static void Tick(FormationStationMemory& memory, unsigned int formation, float botX, float botY,
-    float leaderX, float leaderY, float slotX, float slotY, bool botMoving, std::uint32_t nowMs)
+    float leaderX, float leaderY, float slotX, float slotY, bool botMoving, std::uint32_t nowMs,
+    float leaderFacing = 0.0f)
 {
-    FormationStationTick(memory, formation, botX, botY, leaderX, leaderY, slotX, slotY, 0.0f, 0,
+    FormationStationTick(memory, formation, botX, botY, leaderX, leaderY, leaderFacing, slotX, slotY, 0.0f, 0,
         botMoving, nowMs);
+}
+
+static void Rotate(float cx, float cy, float x, float y, float angle, float& outX, float& outY)
+{
+    float const dx = x - cx;
+    float const dy = y - cy;
+    outX = cx + dx * std::cos(angle) - dy * std::sin(angle);
+    outY = cy + dx * std::sin(angle) + dy * std::cos(angle);
 }
 
 // A settled bot beside a still leader: the set-and-stand case.
@@ -213,6 +222,64 @@ static void TestStillLeaderIgnoresReRolledSlot()
     CHECK(memory.wantWalk && memory.walking);
 }
 
+// A small leader turn in place does not move the slot or re-arm the station:
+// the station keeps the facing it settled with.
+static void TestSmallLeaderTurnDoesNotReArm()
+{
+    FormationStationMemory memory;
+    float const leaderX = 0.0f, leaderY = 0.0f;
+    float const slotX = 4.0f, slotY = 0.0f;
+    Tick(memory, 31, slotX, slotY, leaderX, leaderY, slotX, slotY, false, 1000, 0.0f);
+    CHECK(memory.settled && !memory.walking);
+
+    float const turn = 0.35f; // ~20 degrees
+    float turnedX = 0.0f, turnedY = 0.0f;
+    Rotate(leaderX, leaderY, slotX, slotY, turn, turnedX, turnedY);
+    CHECK(FormationStationLeaderStill(memory, leaderX, leaderY, turn));
+    Tick(memory, 31, slotX, slotY, leaderX, leaderY, turnedX, turnedY, false, 1400, turn);
+    CHECK(!memory.wantWalk && !memory.walking && memory.settled);
+    CHECK(Near(memory.slotX, slotX) && Near(memory.slotY, slotY));
+}
+
+// A large leader turn updates the facing and re-arms only when the slot moved
+// past the exit tolerance.
+static void TestLargeLeaderTurnReArms()
+{
+    FormationStationMemory memory;
+    float const leaderX = 0.0f, leaderY = 0.0f;
+    float const slotX = 0.0f, slotY = 4.0f;
+    Tick(memory, 32, slotX, slotY, leaderX, leaderY, slotX, slotY, false, 1000, 0.0f);
+    CHECK(memory.settled && !memory.walking);
+
+    float const turn = 1.5708f; // 90 degrees
+    float turnedX = 0.0f, turnedY = 0.0f;
+    Rotate(leaderX, leaderY, slotX, slotY, turn, turnedX, turnedY);
+    CHECK(!FormationStationLeaderStill(memory, leaderX, leaderY, turn));
+    Tick(memory, 32, slotX, slotY, leaderX, leaderY, turnedX, turnedY, false, 1400, turn);
+    CHECK(memory.wantWalk && memory.walking);
+    CHECK(Near(memory.slotX, turnedX) && Near(memory.slotY, turnedY));
+}
+
+// A large turn whose slot still lands within the exit tolerance does not
+// re-arm the station.
+static void TestLargeTurnSmallSlotMoveStaysQuiet()
+{
+    FormationStationMemory memory;
+    float const leaderX = 0.0f, leaderY = 0.0f;
+    float const slotX = 0.0f, slotY = 0.7f;
+    float const botX = 0.0f, botY = 1.55f; // 0.85 yd off the old slot, inside the exit band
+    Tick(memory, 33, botX, botY, leaderX, leaderY, slotX, slotY, false, 1000, 0.0f);
+    CHECK(memory.settled && !memory.walking);
+
+    float const turn = 1.5708f;
+    float turnedX = 0.0f, turnedY = 0.0f;
+    Rotate(leaderX, leaderY, slotX, slotY, turn, turnedX, turnedY);
+    CHECK(FormationStationDistance(slotX, slotY, turnedX, turnedY) <= kFormationStationExitYd);
+    CHECK(FormationStationDistance(botX, botY, turnedX, turnedY) > kFormationStationEnterYd);
+    Tick(memory, 33, botX, botY, leaderX, leaderY, turnedX, turnedY, false, 1400, turn);
+    CHECK(!memory.wantWalk && !memory.walking);
+}
+
 // A slot the navmesh refuses spends the retry budget, then the station gives
 // the bot up until the leader moves on (the follow action owns it again).
 static void TestUnreachableSlotGivesUp()
@@ -336,9 +403,60 @@ static void TestDegenerate()
 
     // NaN distance: no slot, no walk, and no ownership.
     FormationStationMemory nanMemory;
-    FormationStationTick(nanMemory, 2, std::nanf(""), 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0, false, 1000);
+    FormationStationTick(nanMemory, 2, std::nanf(""), 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0, false, 1000);
     CHECK(!nanMemory.wantWalk && !nanMemory.walking);
     CHECK(!FormationStationOwns(nanMemory, 2));
+}
+
+// A settled bot keeps its slot even when a party member overlaps it: the
+// collision step would push it off and the station would walk it back. The
+// slot protects only while the station holds it; real stacking with no
+// settled slot still unstackes.
+static void TestSettledSlotNotUnstackedByParty()
+{
+    FormationStationMemory memory;
+    unsigned int const formation = 9;
+    float const leaderX = 0.0f, leaderY = 0.0f;
+    float const slotX = 0.4f, slotY = 0.0f;
+    Tick(memory, formation, slotX, slotY, leaderX, leaderY, slotX, slotY, false, 1000);
+    CHECK(memory.settled && !memory.walking && !memory.gaveUp);
+
+    // The slot sits within collision distance of another party member.
+    CHECK(FormationStationHoldsSlot(memory, formation, 0, slotX, slotY));
+    CHECK(!CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX, slotY), true));
+
+    // Inside the hysteresis band the station still leaves the bot there.
+    CHECK(FormationStationHoldsSlot(memory, formation, 0, slotX + 1.2f, slotY));
+    CHECK(!CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX + 1.2f, slotY), true));
+
+    // Past the band the slot is not held: a party overlap pushes it again.
+    CHECK(!FormationStationHoldsSlot(memory, formation, 0, slotX + 1.6f, slotY));
+    CHECK(CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX + 1.6f, slotY), true));
+
+    // Another map or formation is not this slot.
+    CHECK(!FormationStationHoldsSlot(memory, formation, 1, slotX, slotY));
+    CHECK(!FormationStationHoldsSlot(memory, formation + 1, 0, slotX, slotY));
+
+    // Real stacking with no settled slot (two bots on the same spot) still unstackes.
+    FormationStationMemory noSlot;
+    CHECK(!FormationStationHoldsSlot(noSlot, formation, 0, 0.0f, 0.0f));
+    CHECK(CollisionUnstackAllowed(FormationStationHoldsSlot(noSlot, formation, 0, 0.0f, 0.0f), true));
+
+    // A non-party unit inside a held slot still unstackes.
+    CHECK(CollisionUnstackAllowed(FormationStationHoldsSlot(memory, formation, 0, slotX, slotY), false));
+
+    // A bot walking onto its slot is held once it reaches the hysteresis band;
+    // one still approaching and a slot the station gave up on are not held.
+    FormationStationMemory walking = memory;
+    walking.walking = true;
+    walking.settled = false;
+    walking.slotX = slotX;
+    walking.slotY = slotY;
+    CHECK(FormationStationHoldsSlot(walking, formation, 0, slotX, slotY));
+    CHECK(!FormationStationHoldsSlot(walking, formation, 0, slotX + 3.0f, slotY));
+    FormationStationMemory gaveUp = memory;
+    gaveUp.gaveUp = true;
+    CHECK(!FormationStationHoldsSlot(gaveUp, formation, 0, slotX, slotY));
 }
 
 int main()
@@ -385,11 +503,15 @@ int main()
     CHECK(FormationStationInReach(4.5f, 1.5f));
     CHECK(!FormationStationInReach(8.0f, 1.5f));
     TestStillLeaderIgnoresReRolledSlot();
+    TestSmallLeaderTurnDoesNotReArm();
+    TestLargeLeaderTurnReArms();
+    TestLargeTurnSmallSlotMoveStaysQuiet();
     TestUnreachableSlotGivesUp();
     TestShortWalkGivesUp();
     TestFormationChangeStartsOver();
     TestOwnership();
     TestDegenerate();
+    TestSettledSlotNotUnstackedByParty();
 
     std::printf("All %d formation station policy checks passed.\n", checks);
     return 0;

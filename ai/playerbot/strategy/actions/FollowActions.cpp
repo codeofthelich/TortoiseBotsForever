@@ -198,6 +198,7 @@ bool FollowAction::FollowOwnerSteps(Unit* followTarget, bool& moved)
         // The first step is where the navmesh route the probe checked ends, so it is walked on that route. The steps after it are where he
         // ran, with no link on the mesh: straight moves.
         bot->GetMotionMaster()->MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs);
+        LogMovementReason(ai, bot, getName().c_str(), "MovePoint", bot->GetMapId(), target.x, target.y, target.z);
         st.issuedStepMs = target.ms;
     }
     st.nextStepMs = st.walk.active && st.walk.next < st.trail.steps.size() ? st.trail.steps[st.walk.next].ms : 0u;
@@ -613,6 +614,7 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     float const startDist = bot->GetDistance(followTarget);
     bot->GetMotionMaster()->MovePoint(bot->GetMapId(), step.x, step.y, stepGroundZ, false, {}, {},
         MovementWalkRunSpeedSelectionMode::ForceRun);
+    LogMovementReason(ai, bot, getName().c_str(), "MovePoint", bot->GetMapId(), step.x, step.y, stepGroundZ);
     WaitForReach(bot->GetDistance(step.x, step.y, stepGroundZ));
     moved = true;
     openFollowStallWatch.Walked(nowMs, true);

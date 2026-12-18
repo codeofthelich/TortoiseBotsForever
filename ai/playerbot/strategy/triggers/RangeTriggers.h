@@ -11,6 +11,7 @@
 #include "playerbot/strategy/values/Formations.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "playerbot/FormationStationPolicy.h"
+#include "playerbot/FollowDeadZonePolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/WorldPosition.h"
 #include "host/ModuleLog.h"
@@ -423,7 +424,7 @@ namespace ai
     class NotNearMasterTrigger : public OutOfReactRangeTrigger
     {
     public:
-        NotNearMasterTrigger(PlayerbotAI* ai, std::string name = "not near master", int checkInterval = 2) : OutOfReactRangeTrigger(ai, name, 5.0f, checkInterval) {}
+        NotNearMasterTrigger(PlayerbotAI* ai, std::string name = "not near master", int checkInterval = 2) : OutOfReactRangeTrigger(ai, name, ai::kFollowDeadZoneYd, checkInterval) {}
 
         virtual bool IsActive() override
         {
@@ -438,6 +439,9 @@ namespace ai
 
         virtual bool IsActive() override
         {
+            if (!NotNearMasterTrigger::IsActive())
+                return false;
+
             Unit* followTarget = AI_VALUE(Unit*, "follow target");
 
             if (!followTarget || !ai->IsSafe(followTarget))
@@ -448,6 +452,26 @@ namespace ai
                 return true;
 
             Formation* formation = AI_VALUE(Formation*, "formation");
+
+            // The one shared follow dead zone: with a formation slot known, the
+            // slot is the goal; the leader distance only opens the gate for a
+            // slot that can stand outside it (a wide formation or a dungeon).
+            if (formation)
+            {
+                LastMovement const& lastMove = AI_VALUE(LastMovement&, "last movement");
+                FormationStationMemory const& station = lastMove.formationStation;
+                if (FormationStationOwns(station, formation->GetSerial()))
+                    return false;
+                bool const hasSlot = station.formation == formation->GetSerial() &&
+                    station.slotMap == bot->GetMapId() &&
+                    (station.settled || station.walking || station.slotFresh);
+                float const masterDistance = AI_VALUE2(float, "distance", "master target");
+                float const slotDistance = hasSlot
+                    ? FormationStationDistance(bot->GetPositionX(), bot->GetPositionY(), station.slotX, station.slotY)
+                    : 0.0f;
+                if (FollowInPlace(masterDistance, slotDistance, hasSlot, ai->GetRange("follow")))
+                    return false;
+            }
 
             //Already using proper formation.
             if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE &&
@@ -544,13 +568,13 @@ namespace ai
             float const leaderY = followTarget->GetPositionY();
 
             // The common case after a walk: the bot stands on its slot beside a
-            // leader that has not moved since, so this tick needs no formation
-            // location (a vmap floor search), no navmesh probe and no tick. A
-            // slot the station gave up on stays quiet whatever the follow
-            // action does with the bot, until the leader moves.
+            // leader that has neither moved nor turned past the station's
+            // facing threshold, so this tick needs no formation location (a
+            // vmap floor search), no navmesh probe and no tick. A slot the
+            // station gave up on stays quiet whatever the follow action does
+            // with the bot, until the leader moves or turns far enough.
             bool const leaderStillSinceSettle =
-                FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) <=
-                    kFormationStationLeaderStillYd;
+                FormationStationLeaderStill(memory, leaderX, leaderY, followTarget->GetOrientation());
             bool const botStillSinceSettle =
                 FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) <=
                     kFormationStationExitYd;
@@ -574,8 +598,9 @@ namespace ai
                 memory.walking = false;
                 return false;
             }
-            FormationStationTick(memory, formation->GetSerial(), botX, botY, leaderX, leaderY, loc.x, loc.y, loc.z,
-                loc.mapId, sServerFacade.isMoving(bot), WorldTimer::getMSTime());
+            FormationStationTick(memory, formation->GetSerial(), botX, botY, leaderX, leaderY,
+                followTarget->GetOrientation(), loc.x, loc.y, loc.z, loc.mapId,
+                sServerFacade.isMoving(bot), WorldTimer::getMSTime());
             if (!memory.wantWalk)
                 return false;
 

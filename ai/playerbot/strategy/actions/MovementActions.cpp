@@ -53,6 +53,7 @@
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h" // the isolation probe's nearest-poly ceiling
 #include "playerbot/policy/travel/WalkTargetOffsetPolicy.h"
 #include "playerbot/policy/travel/TravelLinkPolicy.h"
+#include "playerbot/policy/travel/TravelInstancePolicy.h"
 #include "UseMeetingStoneAction.h"
 #include "PathGenerator.h"
 #include "Pet.h"
@@ -62,6 +63,7 @@
 #include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/strategy/actions/MoveToTravelTargetAction.h"
 #include "playerbot/MagmaHazardPolicy.h"
+#include "playerbot/MovementReasonLogPolicy.h"
 // The shared checked step's verdict (WalkChecked below).
 #include "playerbot/LandWalkPolicy.h"
 #include "playerbot/BoundRunMapGuard.h"
@@ -82,6 +84,28 @@
 #include "Phasing/PhasingHandler.h"
 
 using namespace ai;
+
+void ai::LogMovementReason(PlayerbotAI* ai, Player* bot, char const* actionName, char const* kind,
+    uint32 mapId, float x, float y, float z)
+{
+    if (!ai || !bot || !sPlayerbotAIConfig.movementReasonLog)
+        return;
+    if (!ai::MovementReasonLogApplies(true, bot->IsInCombat(), bot->GetGroup() != nullptr))
+        return;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (!context)
+        return;
+    LastMovement& lastMove = context->GetValue<LastMovement&>("last movement")->Get();
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (!ai::MovementReasonLogDue(lastMove.movementReasonLog, nowMs))
+        return;
+    float const distance = ai::MovementReasonLogDistance(bot->GetPositionX(), bot->GetPositionY(),
+        bot->GetPositionZ(), x, y, z);
+    sLog.outString("TortoiseBots: move-reason bot=%s action=%s kind=%s target=%.1f %.1f %.1f map=%u dist=%.1f suppressed=%u",
+        bot->GetName().c_str(), actionName ? actionName : "?", kind ? kind : "?", x, y, z, mapId,
+        distance, lastMove.movementReasonLog.suppressed);
+    lastMove.movementReasonLog.suppressed = 0;
+}
 
 namespace
 {
@@ -742,7 +766,8 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // query the routes use (steep ground excluded, stairs allowed), and with no
 // real path the bot does not move. The point generator under the spline only
 // marks a walk in flight and re-paths in the core when the bot's speed changes.
-bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk, uint32* pathTypeOut)
+bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk, uint32* pathTypeOut,
+    char const* actionName)
 {
     WorldPosition botPos(bot);
     std::vector<WorldPosition> path = endPos.getPathStepFrom(botPos, bot);
@@ -805,6 +830,7 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
 
     bot->GetMotionMaster()->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ, true, {}, {},
         walk ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
+    LogMovementReason(botAi, bot, actionName, "MovePoint", endPos.GetMapId(), reachedX, reachedY, reachedZ);
     Movement::MoveSplineInit init(bot);
     init.MovebyPath(pointPath);
     init.SetWalk(walk);
@@ -826,7 +852,7 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
         return false;
 
     uint32 type = 0;
-    if (!LaunchLandWalk(bot, endPos, walk, &type))
+    if (!LaunchLandWalk(bot, endPos, walk, &type, getName().c_str()))
     {
         AI_VALUE(LastMovement&, "last movement").moveFailReason = MOVE_FAIL_NO_LAND_PATH;
         AI_VALUE(LastMovement&, "last movement").movePathType = type;
@@ -1913,6 +1939,8 @@ bool ai::SettleSwimZ(PlayerbotAI* ai, Player* bot, Unit* anchor, float followRan
         return false;
     ++lastMove.swimSettleTries;
     bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), swimZ, false);
+    LogMovementReason(ai, bot, "settle swim", "MovePoint", bot->GetMapId(),
+        bot->GetPositionX(), bot->GetPositionY(), swimZ);
     return true;
 }
 
@@ -2004,8 +2032,10 @@ bool ai::SurfaceForBreath(PlayerbotAI* ai, Player* bot)
             haveLevel = true;
         }
     }
-    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(),
-        BotSwimPolicy::SurfaceTargetZ(haveLevel, level, bot->GetPositionZ()), false);
+    float const surfaceZ = BotSwimPolicy::SurfaceTargetZ(haveLevel, level, bot->GetPositionZ());
+    bot->GetMotionMaster()->MovePoint(0, bot->GetPositionX(), bot->GetPositionY(), surfaceZ, false);
+    LogMovementReason(ai, bot, "surface for breath", "MovePoint", bot->GetMapId(),
+        bot->GetPositionX(), bot->GetPositionY(), surfaceZ);
     return true;
 }
 
@@ -2594,6 +2624,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             case SwimHandoffResult::Moving:
                 if (playerOrdered)
                     ai::StandLeashRouteForget(bot);
+                LogMovementReason(ai, bot, getName().c_str(), "MoveTo", endPos.GetMapId(),
+                    endPos.getX(), endPos.getY(), endPos.getZ());
                 return true;
             case SwimHandoffResult::Refused: return false;
             case SwimHandoffResult::NotTaken: break;
@@ -2619,6 +2651,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             case SwimHandoffResult::Moving:
                 if (playerOrdered)
                     ai::StandLeashRouteForget(bot);
+                LogMovementReason(ai, bot, getName().c_str(), "MoveTo", endPos.GetMapId(),
+                    endPos.getX(), endPos.getY(), endPos.getZ());
                 return true;
             case SwimHandoffResult::Refused: return false;
             case SwimHandoffResult::NotTaken: break;
@@ -2890,6 +2924,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     if (!idle)
         ClearIdleState();
 
+    LogMovementReason(ai, bot, getName().c_str(), "MoveTo", endPos.GetMapId(),
+        endPos.getX(), endPos.getY(), endPos.getZ());
     return true;
 }
 
@@ -7061,6 +7097,9 @@ bool MoveRandomAction::Execute(Event& event)
 
 bool MoveRandomAction::isUseful()
 {
+    if (ai::CompanionFieldErrandBlockedByInstance(ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr,
+            !WorldPosition(bot).isOverworld(), bot->IsInCombat()))
+        return false;
     return !ai->HasRealPlayerMaster() && ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid> >("nearest friendly players")->Get().size() > urand(25, 100);
 }
 
@@ -7089,6 +7128,9 @@ bool IdleWanderAction::isUseful()
     // An order leg owns the bot's walk: the drift must not tug a farm bot
     // away from the travel move that is taking it to its zone.
     if (ai::GuildOrderLegOwnsBot(bot))
+        return false;
+    if (ai::CompanionFieldErrandBlockedByInstance(ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr,
+            !WorldPosition(bot).isOverworld(), sServerFacade.IsInCombat(bot)))
         return false;
     // No grind-target clause: a held-but-unattackable pick must not veto the
     // only motion that can break the standstill (see IdleWanderAllowed). The
@@ -7871,7 +7913,10 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         // already waits there and goes on after its target: it is kept, not replaced by a run to a fixed point.
         MovementGeneratorType const under = bot->GetMotionMaster()->GetCurrentMovementGeneratorType();
         if (under != CHASE_MOTION_TYPE && under != FOLLOW_MOTION_TYPE)
+        {
             bot->GetMotionMaster()->MovePoint(0, end.x, end.y, end.z, true);
+            LogMovementReason(ai, bot, getName().c_str(), "MovePoint", bot->GetMapId(), end.x, end.y, end.z);
+        }
     }
     if (inPlace)
     {
