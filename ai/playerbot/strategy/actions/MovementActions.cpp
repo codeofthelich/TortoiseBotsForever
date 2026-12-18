@@ -2963,6 +2963,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             // outside a walk, so a caller that passes no site is not an anonymous row.
             char const* const site = castCancelSite ? castCancelSite : "move_to";
             ai->InterruptSpell(false, site, castCancelSite ? std::sqrt(startPos.sqDistance2d(endPos)) : 0.0f);
+            ai->InterruptMoveBreakingChannel(site, castCancelSite ? std::sqrt(startPos.sqDistance2d(endPos)) : 0.0f);
         }
     }
 
@@ -3122,6 +3123,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     {
         char const* const site = castCancelSite ? castCancelSite : "move_to";
         ai->InterruptSpell(false, site, castCancelSite ? std::sqrt(startPos.sqDistance2d(endPos)) : 0.0f);
+        ai->InterruptMoveBreakingChannel(site, castCancelSite ? std::sqrt(startPos.sqDistance2d(endPos)) : 0.0f);
     }
 
     lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -8108,6 +8110,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     // ForeverCore: one core jump spline to the landing. The host's flight watcher keeps IsJumping up for the flight
     // and lands it with the core's own fall damage, so no landing deadline or jump packet is needed here.
     ai->InterruptSpell(false, "jump");
+    ai->InterruptMoveBreakingChannel("jump");
     // A moving jump keeps the bot's own move: the core's jump spline goes over it, and the core resumes it from the
     // landing, so a running bot runs on. Clearing it made the bot stop where it landed until its next AI turn.
     bool const inPlace = jumpInPlace || hSpeed <= 0.0f;

@@ -58,27 +58,36 @@ namespace
     // stale victim does not end the pull. `pullerKey`: the window's own guid key
     // (PlayerbotAI::PullWindowPullerGuid), so a hunter's or rogue's own pull
     // landing on the puller is not read as an add; 0 = no puller known.
+    // #1296: read from each member's own attackers, pets included (this bot's pet too). A mob on a warlock's
+    // succubus or on a held warrior stayed out of the bot's "attackers" view, and the DPS held the full window
+    // (15 s, "expired") while the pack beat on the pet.
     bool PartyMemberAddHit(PlayerbotAI* ai, Player* bot, Player* tank, uint64 pullerKey)
     {
         Group* group = bot->GetGroup();
-        AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
-        if (!group || !context)
+        if (!group || !ai)
             return false;
-        for (ObjectGuid const& guid : context->GetValue<std::list<ObjectGuid>>("attackers")->Get())
+        auto hitBy = [&](Unit* victim) -> bool
         {
-            Unit* unit = ai->GetUnit(guid);
-            if (!unit || !unit->IsAlive() || !unit->IsInCombat())
+            if (!victim || !victim->IsAlive() || !victim->IsInWorld())
+                return false;
+            for (Unit* attacker : victim->getAttackers())
+            {
+                if (!attacker || !attacker->IsAlive() || !attacker->IsInCombat() || attacker->GetVictim() != victim)
+                    continue;
+                if (ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, attacker))
+                    continue;
+                return true;
+            }
+            return false;
+        };
+        for (Player* member : LiveGroupMembers(group))
+        {
+            if (!member || !member->IsAlive() || !member->IsInWorld() || member->GetMapId() != bot->GetMapId())
                 continue;
-            if (ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit))
-                continue;
-            Unit* victim = unit->GetVictim();
-            if (!victim || victim == bot || victim == tank || GuidKeyCompat(victim->GetGUID()) == pullerKey)
-                continue;
-            Player* member = dynamic_cast<Player*>(victim);
-            if (!member || !member->IsAlive() || !member->IsInWorld() ||
-                member->GetMapId() != bot->GetMapId() || member->GetGroup() != group)
-                continue;
-            return true;
+            if (member != bot && member != tank && GuidKeyCompat(member->GetGUID()) != pullerKey && hitBy(member))
+                return true;
+            if (member != tank && hitBy(member->GetPet()))
+                return true;
         }
         return false;
     }

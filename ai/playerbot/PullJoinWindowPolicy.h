@@ -204,8 +204,13 @@ namespace ai
         // else is being hit.
         if (f.partyMemberHit)
             return "party-add";
+        // #1296: a held bot that is hit fights back, landed or not.
+        if (f.botIsVictim)
+            return "hit";
+        // #1296: the landing was missed (the fight started another way), but the whole pack is on the tank: the
+        // join delay is all there is to wait for. Before, such a pull held its DPS to the window's end.
         if (!f.landed)
-            return nullptr;
+            return (f.elapsedSeconds >= f.minSeconds && f.packUnits && f.packOnTank == f.packUnits) ? "tank-first" : nullptr;
         unsigned const cap = f.minSeconds > kPullLeadCapSeconds ? f.minSeconds : kPullLeadCapSeconds;
         if (f.elapsedSeconds >= cap)
             return "cap";
