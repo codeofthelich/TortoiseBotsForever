@@ -1,0 +1,8 @@
+{
+  "plan": "scarlet_cathedral",
+  "name": "Scarlet Monastery (Cathedral)",
+  "group": "dungeon",
+  "order": 29,
+  "map": 189,
+  "bosses": "High Inquisitor Fairbanks (4542) cannot be attacked in this world (his spawn flags hold him) and is waived; Mograine and Whitemane are the plan's event hold; the nave's packs that leg 0's route passes are pulled on the way in, one pack at a time"
+}

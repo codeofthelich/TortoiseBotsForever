@@ -1,0 +1,8 @@
+{
+  "plan": "ruins_of_lordaeron",
+  "name": "Ruins of Lordaeron",
+  "group": "dungeon",
+  "order": 31,
+  "map": 2999,
+  "bosses": "Witherfang (250483), The Baron (250660), Rath'mael (250657), The Abandoned (250631, event hold), Bjork (256097)"
+}

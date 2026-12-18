@@ -750,8 +750,11 @@ def check_citations(row, citations, core, kb, cache):
 
     flat = [line for _, lines in resolved for line in lines]
     consts = {}
-    for core_path, _ in resolved:
-        consts.update(constant_values(read_lines(core_path, cache)))
+    for core_path in dict.fromkeys(core_path for core_path, _ in resolved):
+        key = ("constants", str(core_path))
+        if key not in cache:
+            cache[key] = constant_values(read_lines(core_path, cache))
+        consts.update(cache[key])
 
     kind = row["row"]
     if kind == "ability":

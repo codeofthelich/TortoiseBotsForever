@@ -1319,6 +1319,19 @@ TortoiseBots.Run.WadeDepthYd = 2.03128
 TortoiseBots.Run.StandHoldRecallSec = 0
 
 #
+#    TortoiseBots.Run.StealthPassedDeadClear
+#        Description: A pull or boss row the run walked past while its pack was stealthed stays a live unpulled pack
+#                     (the held lead's target bounds refuse its camp) until the pack dies in a later fight. On, the row
+#                     leaves that set once the glue proves the pack dead: a unit of the row's entries in its camp read
+#                     dead, with no live unit of its entries in the fight, a complete combat read while the party fights,
+#                     and no other pull or boss row listing that unit's entry at that place. Off, the row stays counted
+#                     as unpulled. Re-read by .reload config; a running run uses the new value on its next tick.
+#        Default:     0
+#
+
+TortoiseBots.Run.StealthPassedDeadClear = 0
+
+#
 #    TortoiseBots.Run.EnterServerAreaTriggers
 #        Description: `.tb enter ... map <id>` for an instance whose way in is a server-side area trigger: an `areatrigger`
 #                     spawn whose action teleports the player to a `world_safe_locs` row on the instance map (Ruins of

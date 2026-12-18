@@ -1,0 +1,8 @@
+{
+  "plan": "ruins_of_ahnqiraj",
+  "name": "Ruins of Ahn'Qiraj",
+  "group": "raid",
+  "order": 5,
+  "map": 509,
+  "bosses": "Kurinnaxx (15348), General Rajaxx (15341, event hold), Moam (15340), Buru the Gorger (15370), Ayamiss the Hunter (15369), Ossirian the Unscarred (15339)"
+}

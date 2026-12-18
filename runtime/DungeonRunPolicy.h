@@ -1403,6 +1403,7 @@ constexpr std::uint32_t kRegroupGatherMaxMs = 180000; // ... from the farthest w
 // before a step, and ends when everybody is at the "end" line (or at kRestCapMs).
 // RestLines is the tunable of DungeonRunTuning.h (TortoiseBots.Run.RestLines); its default lines are the ones below.
 static_assert(RunTuning{}.restLines == RestLines{}, "TortoiseBots.Run.RestLines default is the run's own lines");
+static_assert(RunTuning{}.stealthPassedDeadClear == false, "TortoiseBots.Run.StealthPassedDeadClear default is off");
 
 enum class State : std::uint8_t { Running, Paused, Done };
 enum class Phase : std::uint8_t { Begin, Gather, Walk, AwaitPull, AwaitTask, Rest, Wait, Hold };
@@ -44907,11 +44908,121 @@ inline void ForgetLosMoveOnOrdinarySend(Run& r, const std::string& order)
         r.losMoveOrder.clear();
 }
 
+// Whether a live unit of the row's entries stands in the fight's reads (Facts::ownFightUnits and the engaged lists):
+// a walked-past stealthed row is not cleared while any of its pack is still alive.
+inline bool StealthRowHasLiveUnit(const PlanStep& s, const Facts& f)
+{
+    if (f.ownFightRead)
+        for (const OwnUnitFact& u : f.ownFightUnits)
+            if (u.state == OwnUnitState::Alive && u.entry && PackRowHasEntry(s, u.entry))
+                return true;
+    if (f.stepFightRead)
+        for (const OwnUnitFact& u : f.stepFightUnits)
+            if (u.state == OwnUnitState::Alive && u.entry && PackRowHasEntry(s, u.entry))
+                return true;
+    for (const UnitFact& u : f.engagedUnits)
+        if (u.hostile && PackRowHasEntry(s, u.entry))
+            return true;
+    for (const UnitFact& u : f.partyAttackers)
+        if (u.hostile && PackRowHasEntry(s, u.entry))
+            return true;
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            if (u.hostile && PackRowHasEntry(s, u.entry))
+                return true;
+    return false;
+}
+
+// Whether the combat reads of this tick are complete enough to prove no unit of a row is alive: a cut or capped
+// read (Facts::engagedRead or a fighting member's engagedRead false) may have missed a living enemy.
+inline bool StealthCombatReadComplete(const Facts& f)
+{
+    if (!f.anyInCombat)
+        return true;
+    if (!f.engagedRead)
+        return false;
+    for (const MemberFact& m : f.members)
+        if (m.inCombat && !m.engagedRead)
+            return false;
+    return true;
+}
+
+// Whether no other pull or boss row of the plan also lists the dead unit's entry at that place: a corpse that
+// could be another row's clears none (rows with the same entry at the same camp cannot be told apart).
+inline bool StealthDeathOwnedAlone(const Run& r, std::size_t row, const OwnUnitFact& u)
+{
+    if (!r.plan || !u.entry)
+        return false;
+    for (std::size_t j = 0; j < r.plan->steps.size(); ++j)
+    {
+        if (j == row)
+            continue;
+        const PlanStep& t = r.plan->steps[j];
+        if (t.kind != PlanStepKind::Pull && t.kind != PlanStepKind::Boss)
+            continue;
+        if (PackRowHasEntry(t, u.entry) &&
+            ai::PlanDistance(u.x, u.y, u.z, t.x, t.y, t.z) <= PlanRowReachYd(t))
+            return false;
+    }
+    return true;
+}
+
+// TortoiseBots.Run.StealthPassedDeadClear: a pull or boss row walked past while its pack was stealthed (Run::stealthPassed,
+// still a live unpulled pack for the lift's target bounds) leaves the set once the pack dies in a later fight. Conservative:
+// only a unit the glue read Dead (never Gone or merely missing) of the row's entries and camp, with no live unit of its
+// entries in this tick's fight reads, a complete combat read when the party is fighting, and no other pull or boss row
+// owning that entry at that place, clears the row. Off: the row stays in the set as before.
+inline void StealthPassedDeadTick(Run& r, const Facts& f)
+{
+    if (!Tuning().stealthPassedDeadClear || !r.plan || r.stealthPassed.empty())
+        return;
+    bool const combatReadComplete = StealthCombatReadComplete(f);
+    for (auto it = r.stealthPassed.begin(); it != r.stealthPassed.end();)
+    {
+        std::size_t const i = *it;
+        if (i >= r.plan->steps.size())
+        {
+            ++it;
+            continue;
+        }
+        const PlanStep& s = r.plan->steps[i];
+        bool dead = false;
+        if ((s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && combatReadComplete)
+        {
+            auto ownsDead = [&](const OwnUnitFact& u)
+            {
+                return u.state == OwnUnitState::Dead && u.entry && PackRowHasEntry(s, u.entry) &&
+                    ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= PlanRowReachYd(s) &&
+                    StealthDeathOwnedAlone(r, i, u);
+            };
+            if (f.ownFightRead)
+                for (const OwnUnitFact& u : f.ownFightUnits)
+                    if (ownsDead(u))
+                    {
+                        dead = true;
+                        break;
+                    }
+            if (!dead && f.stepFightRead)
+                for (const OwnUnitFact& u : f.stepFightUnits)
+                    if (ownsDead(u))
+                    {
+                        dead = true;
+                        break;
+                    }
+        }
+        if (dead && !StealthRowHasLiveUnit(s, f))
+            it = r.stealthPassed.erase(it);
+        else
+            ++it;
+    }
+}
+
 TB_RUN_FN std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = Tuning().restLines)
 {
     // The reason a `bring` order goes out belongs to that order only (the revive bring's; the glue names it): every tick
     // starts without one, so a refused or superseded bring never labels another.
     r.bringWhy.clear();
+    StealthPassedDeadTick(r, raw);
     // A summoned creature can appear and die entirely during combat.
     // Capture proof before any combat, task-busy or regroup early return.
     PlanStep const* pointUse = Current(r);
