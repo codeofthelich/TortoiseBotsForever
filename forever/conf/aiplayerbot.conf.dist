@@ -221,7 +221,7 @@ AiPlayerbot.DungeonRunStandPullLosPause = 0
 AiPlayerbot.DungeonRunStandPullLeash = 1
 
 # AiPlayerbot.DungeonRunAutoCc  (bool, PlayerbotAIConfig.cpp:261)
-AiPlayerbot.DungeonRunAutoCc = 0
+AiPlayerbot.DungeonRunAutoCc = 1
 
 # AiPlayerbot.DungeonRunAutoCcAbove  (int, PlayerbotAIConfig.cpp:263)
 AiPlayerbot.DungeonRunAutoCcAbove = 2

@@ -291,7 +291,7 @@ namespace ai
                 return !ShouldHoldFreeDeathRelease();
 
             if (ai->HasActivePlayerMaster() && ai->GetGroupMaster()->GetMapId() == bot->GetMapId() && (bot->GetMap()->IsRaid() || bot->GetMap()->IsDungeon()))
-                return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter()) ==
+                return TortoiseBots::RunReleaseHold::PlayerMasterInstanceRelease(DungeonCrewHasLivingResurrecter(), DungeonCrewInCombat()) ==
                     TortoiseBots::RunReleaseHold::AutoRelease::Release;
 
             if(sServerFacade.UnitIsDead(ai->GetGroupMaster()))

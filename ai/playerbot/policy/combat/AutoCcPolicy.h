@@ -39,14 +39,16 @@ namespace autocc
     inline constexpr std::uint32_t CreatureCritter = 8;
     inline constexpr std::uint32_t CreatureMechanical = 9;
 
-    // The strategy's default: a bot whose master is a real player and that is
-    // in a normal party, in the open world or a 5-man dungeon. Raids keep
-    // their free pick, a guided dungeon run keeps its ordered marks, and a
-    // battleground is not a party.
+    // The strategy's default: a bot in a normal party, in the open world or a
+    // 5-man dungeon, whose master is a real player or that is on a dungeon run.
+    // #1296 (Sagiroth, 2026-12-18): inside dungeons Auto CC is on for every
+    // party bot, player-led parties, Group Finder fills and dungeon runs alike;
+    // the player's explicit "auto cc off" still wins (DecideAutoCcDefault).
+    // Raids keep their free pick, and a battleground is not a party.
     inline bool AutoCcDefaultEnabled(bool hasRealPlayerMaster, bool inParty, bool raidContext,
         bool inDungeonRun, bool inBattleground)
     {
-        return hasRealPlayerMaster && inParty && !raidContext && !inDungeonRun && !inBattleground;
+        return (hasRealPlayerMaster || inDungeonRun) && inParty && !raidContext && !inBattleground;
     }
 
     enum class AutoCcDefaultDecision : std::uint8_t
