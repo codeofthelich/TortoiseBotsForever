@@ -819,6 +819,27 @@ namespace ai
         virtual bool IsActive() override;
     };
 
+    // Below the wand-mana threshold: the wand is the main damage and mana is
+    // kept for emergencies (heals, Fear/Polymorph, shields). DPS casters use
+    // AiPlayerbot.LowMana, healers their own reserve (WandLowMana).
+    class WandLowManaTrigger : public Trigger
+    {
+    public:
+        WandLowManaTrigger(PlayerbotAI* ai) : Trigger(ai, "wand low mana") {}
+
+        virtual bool IsActive() override;
+    };
+
+    // Solo finishing: the current target dies within a few wand swings, so
+    // the wand closes it out instead of spending mana on another nuke.
+    class FinishWithWandTrigger : public Trigger
+    {
+    public:
+        FinishWithWandTrigger(PlayerbotAI* ai) : Trigger(ai, "finish with wand") {}
+
+        virtual bool IsActive() override;
+    };
+
 	class LowManaTrigger : public Trigger
 	{
 	public:
@@ -910,15 +931,21 @@ namespace ai
     // Game-state side of HealerMayWand (WandPolicy.h): may this bot start
     // (or keep) a wand on `target` now? Always true outside a group or
     // without a heal spec. Used by the "shoot" action and the priest's
-    // "wand blocks cast" stop, so both read the same line.
+    // "healer wand not allowed" stop, so both read the same line.
     bool HealerWandAllowed(PlayerbotAI* ai, Unit* target);
     // A heal-spec bot in a group: HealerWandGate::groupedHealer (WandPolicy.h).
     bool IsGroupedHealer(PlayerbotAI* ai);
+    // Equipped ranged weapon is a usable wand (the caster wand rules apply only then).
+    bool HasWandEquipped(Player* bot);
+    // The current auto-repeat spell is the wand's Shoot 5019.
+    bool IsWandAutoRepeatRunning(Player* bot);
+    // Average wand hit (weapon damage midpoint); 0 without an equipped wand.
+    uint32 WandAverageDamage(Player* bot);
 
     // Shared probes for the class "wand blocks ..." triggers (mage, priest,
-    // warlock; rule in WandPolicy.h). Each Turtle wand shot renews the GCD,
-    // so a running wand keeps every caster spell "not ready"; the class
-    // trigger fires when a spell it wants is held back by that GCD alone.
+    // warlock; rule in WandPolicy.h). ForeverCore wand shots place no GCD
+    // and any cast interrupts the wand, so these probes do not stop the wand;
+    // only the healer gate's healerMustStop still does.
     class WandBlocksCastTrigger : public Trigger
     {
     public:
@@ -940,8 +967,8 @@ namespace ai
         // those (WandCastBlockers in WandPolicy.h).
         WandSpellProbe ProbeSpell(std::string const& spell, Unit* target, bool checkForm = true);
         WandCastBlockers CastBlockers(std::string const& spell, Unit* target, bool checkForm);
-        // Below 5% mana the "no mana" -> shoot row wands on purpose (same
-        // line as NoManaTrigger); stopping it would only ping-pong.
+        // The wand low-mana row owns this wand on purpose; kept for the
+        // trigger API (ForeverCore never stops the wand for probes).
         bool NoManaRowActive();
         // The raid "has aggro" -> shoot row (mage, warlock) wands on purpose
         // to stop building threat; leave that wand alone.
@@ -1168,11 +1195,10 @@ namespace ai
         virtual bool CcTargetPending();
     };
 
-    // A running wand renews the GCD on every shot (WandPolicy.h), so a CC
-    // row, which needs its spell ready, never fires while the wand runs.
     // Fires while one of the class's own CC spells has a pending target and
-    // is held back by that GCD alone. Registered per class as "wand blocks
-    // cc" (mage, priest, warlock) and used by the cc strategies' stop-wand row.
+    // is held back by the bot's own GCD alone (WandPolicy.h: a ForeverCore
+    // wand shot places no GCD). Registered per class as "wand blocks cc"
+    // (mage, priest, warlock) and used by the cc strategies' stop-wand row.
     class WandBlocksCcTrigger : public WandBlocksCastTrigger
     {
     public:

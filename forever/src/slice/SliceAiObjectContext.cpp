@@ -816,7 +816,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (228 of its keys)
+    // the registry of TriggerContext (230 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -961,6 +961,8 @@ namespace slice
             creators["has poison debuff"] = [](PlayerbotAI* ai) { return new HasPoisonDebuffTrigger(ai); };
             creators["use trinket"] = [](PlayerbotAI* ai) { return new UseTrinketTrigger(ai); };
             creators["dispel enrage"] = [](PlayerbotAI* ai) { return new DispelEnrageOnTargetTrigger(ai); };
+            creators["wand low mana"] = [](PlayerbotAI* ai) { return new WandLowManaTrigger(ai); };
+            creators["finish with wand"] = [](PlayerbotAI* ai) { return new FinishWithWandTrigger(ai); };
             creators["not dps aoe target active"] = [](PlayerbotAI* ai) { return new NotDpsAoeTargetActiveTrigger(ai); };
             creators["has blessing of salvation"] = [](PlayerbotAI* ai) { return new HasBlessingOfSalvationTrigger(ai); };
             creators["has greater blessing of salvation"] = [](PlayerbotAI* ai) { return new HasGreaterBlessingOfSalvationTrigger(ai); };
@@ -1514,7 +1516,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 112, kActions = 331, kTriggers = 363, kValues = 298;
+    constexpr unsigned kStrategies = 112, kActions = 331, kTriggers = 365, kValues = 298;
 }
 }
 

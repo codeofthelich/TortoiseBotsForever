@@ -1244,11 +1244,11 @@ bool CastShootAction::isPossible()
 {
     // Check if the bot has a ranged weapon equipped and has ammo
     UpdateWeaponInfo();
-    if (rangedWeapon && !needsAmmo)
+    if (rangedWeapon && !needsAmmo && !rangedWeapon->IsBroken())
     {
         // Check if the target exist and it can be shot
         Unit* target = GetTarget();
-        if (target && sServerFacade.IsWithinLOSInMap(bot, target))
+        if (target && target->IsAlive() && sServerFacade.IsWithinLOSInMap(bot, target))
         {
             return CastSpellAction::isPossible();
         }
@@ -1262,11 +1262,9 @@ bool CastShootAction::isUseful()
     if (!CastSpellAction::isUseful())
         return false;
 
-    // A wand started now renews the GCD on every shot and starves a CC
-    // that waits for its spell (WandBlocksCcTrigger): leave the wand off
-    // while the bot's CC is in range and held back by the GCD alone (the
-    // answer is cached for ~1 s, CcCastWaiting). Only the wand
-    // classes register "wand blocks cc"; for the others this is a miss.
+    // ForeverCore wand shots place no GCD, but the CC trigger remains
+    // available; leave the wand off while it says the CC is waiting. Only
+    // the wand classes register "wand blocks cc"; for the others this is a miss.
     WandBlocksCcTrigger* wandBlocksCc = dynamic_cast<WandBlocksCcTrigger*>(context->GetTrigger("wand blocks cc"));
     if (wandBlocksCc && wandBlocksCc->CcCastWaiting())
         return false;
@@ -1291,7 +1289,7 @@ bool CastShootAction::Execute(Event& event)
     bool succeeded = false;
 
     UpdateWeaponInfo();
-    if (rangedWeapon && !needsAmmo)
+    if (rangedWeapon && !needsAmmo && !rangedWeapon->IsBroken())
     {
         // Prevent calling the shoot spell when already active on the same target; cancel a mismatched repeat.
         Spell* autoRepeatSpell = ai->GetBot()->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
@@ -1399,14 +1397,14 @@ void CastShootAction::UpdateWeaponInfo()
 bool StopWandAction::isUseful()
 {
     Spell* autoRepeat = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
-    return autoRepeat && autoRepeat->m_spellInfo && autoRepeat->m_spellInfo->GetCategory() == WAND_SHOOT_CATEGORY;
+    return autoRepeat && autoRepeat->m_spellInfo && autoRepeat->m_spellInfo->Id == WAND_SHOOT_SPELL_ID;
 }
 
 bool StopWandAction::Execute(Event& event)
 {
-    // Sleep until both the last shot's GCD (it ends with the ranged timer)
-    // and the GCD of the bot's own last cast have run out (WandPolicy.h).
-    uint32 const wait = WandStopWaitMs(bot->getAttackTimer(RANGED_ATTACK), ai->SpellGlobalCooldownRemainingMs(), sPlayerbotAIConfig.reactDelay);
+    // ForeverCore wand shots place no GCD; sleep only out the bot's own
+    // spell GCD (if any) plus the react delay (WandPolicy.h).
+    uint32 const wait = WandStopWaitMs(ai->SpellGlobalCooldownRemainingMs(), sPlayerbotAIConfig.reactDelay);
     ai::LogCastCancel(ai, "wand", CURRENT_AUTOREPEAT_SPELL);
     bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
     SetDuration(wait);

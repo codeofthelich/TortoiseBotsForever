@@ -41,7 +41,11 @@ void ShadowPriestStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         NextAction::array(0, new NextAction("hex of weakness", ACTION_NORMAL + 2), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "no mana",
+        "wand low mana",
+        NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "finish with wand",
         NextAction::array(0, new NextAction("shoot", ACTION_NORMAL), NULL)));
 
     // Silence (Shadow 5/1, 1/1): caster-mob interrupt. 5-sec silence,

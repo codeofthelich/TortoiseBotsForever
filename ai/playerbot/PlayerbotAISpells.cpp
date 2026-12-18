@@ -14,6 +14,7 @@
 #include "playerbot/policy/combat/TargetFacingPolicy.h"
 #include "playerbot/policy/combat/SpellReflectPolicy.h"
 #include "playerbot/SchoolSwitchCast.h"
+#include "playerbot/WandPolicy.h"
 #include "host/TbSchool.h"
 #include "strategy/values/LastMovementValue.h"
 #include "strategy/values/LastSpellCastValue.h"
@@ -37,6 +38,17 @@ using namespace ai;
 
 namespace
 {
+// A wand in the ranged slot that is not broken can start Shoot (5019); the
+// core's ClassicAutoShot wind-up gate is bypassed only for this weapon.
+bool HasUsableWand(Player* bot)
+{
+    if (!bot)
+        return false;
+    Item const* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    return ranged && ranged->GetTemplate() &&
+        ranged->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_WEAPON_WAND && !ranged->IsBroken();
+}
+
 // Would Spell::prepare() refuse this cast for lack of power?
 //
 // The throwaway Spell the CanCastSpell probes build never runs prepare(), and
@@ -918,6 +930,15 @@ bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMa
 
     SpellCastResult result = spell->CheckCast(true);
     delete spell;
+    // ClassicAutoShot: the probe is not the running repeat, so the wind-up
+    // gate answers DONT_REPORT for every first Shoot. The core still queues
+    // the repeat on prepare, so accept the start when the wand is usable.
+    if (ai::WandShootStartAccepted(spellid, HasUsableWand(bot), spellInfo->IsAutoRepeatRangedSpell(),
+            result == SPELL_FAILED_DONT_REPORT) &&
+        target && target->IsAlive() && sServerFacade.IsWithinLOSInMap(bot, target))
+    {
+        result = SPELL_CAST_OK;
+    }
 	//if (!oldSel.IsEmpty())
 	//	bot->SetSelectionGuid(oldSel);
 
@@ -1486,7 +1507,16 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
     // completion signal exists yet (see M1 findings in docs/migration).
     botdiag::BotActionLog::LogCastStart(this, spellId, target->GetGUID(), (uint32)pSpellInfo->CalcCastTime(spell));
     SpellCastResult spellSuccess = spell->prepare(targets);
-    botdiag::BotActionLog::LogCastResult(this, spellId, spellSuccess, "PREPARE");
+    // ClassicAutoShot: the first Shoot prepare answers DONT_REPORT from the
+    // wind-up gate but has already installed the repeat and started its
+    // 500 ms wind-up; _UpdateAutoRepeatSpell fires the shot from there.
+    bool const wandShootQueued =
+        ai::WandShootStartAccepted(spellId, HasUsableWand(bot), pSpellInfo->IsAutoRepeatRangedSpell(),
+            spellSuccess == SPELL_FAILED_DONT_REPORT) &&
+        bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) &&
+        bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL)->m_spellInfo &&
+        bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL)->m_spellInfo->Id == spellId;
+    botdiag::BotActionLog::LogCastResult(this, spellId, wandShootQueued ? SPELL_CAST_OK : spellSuccess, "PREPARE");
 
     if (!pSpellInfo->GetEffects().empty() &&
         (pSpellInfo->GetEffects()[0].Effect == SPELL_EFFECT_OPEN_LOCK ||
@@ -1505,13 +1535,16 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
         }
     }
 
-    if (spellSuccess != SPELL_CAST_OK)
+    if (spellSuccess != SPELL_CAST_OK && !wandShootQueued)
     {
         // The core's own refusal, kept for the caller (the remote commander's open order).
         NoteCastCheckFail(spellSuccess);
         return false;
     }
-    NoteSpellGlobalCooldown(pSpellInfo);
+    // The queued first Shoot skipped TriggerGlobalCooldown in prepare; the
+    // repeat's shots ignore the GCD anyway.
+    if (!wandShootQueued)
+        NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
         NoteCastEvent(pSpellInfo, target);
     if (sPlayerbotAIConfig.reactionMetrics)

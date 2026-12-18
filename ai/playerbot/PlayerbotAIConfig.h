@@ -121,6 +121,9 @@ public:
     // Rescue below this percent, release five points higher (PetHoldPolicy.h). Zero disables health checks.
     int tankTakesFromPetBelowPct = 35;
     uint32 lowMana, mediumMana, innervateManaThreshold;
+    // Healer wand-mana reserve (WandPolicy.h WandLowMana): DPS wand casters
+    // use lowMana, healers this reserve.
+    uint32 healerWandManaPct;
 
     uint32 openGoSpell;
     bool randomBotAutologin;
