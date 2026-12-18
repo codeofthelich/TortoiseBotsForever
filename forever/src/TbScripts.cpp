@@ -14,6 +14,7 @@
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
 #include "ai/playerbot/policy/world/PoolPurgePolicy.h"
+#include "ai/playerbot/policy/world/PoolPairsFixPolicy.h"
 #include "ai/playerbot/policy/world/PoolPurseFixPolicy.h"
 #include "host/pool/TbPoolScheduler.h"
 #include "host/pool/TbPoolScatter.h"
@@ -1152,6 +1153,7 @@ public:
             { "population", HandlePoolPopulation, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // F-population: the online target at runtime
             { "rhythm", HandlePoolRhythm, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // the day rhythm, with an hour pin for a live check
             { "purse",  HandlePoolPurse,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // clamp existing pool bots' gold to the starting-purse curve
+            { "pairs",  HandlePoolPairs,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // repair pool bots with race/class pairs Forever does not offer
         };
         static ChatCommandTable tbTable =
         {
@@ -1590,6 +1592,35 @@ public:
             handler->SetSentErrorMessage(true);
             return false;
         }
+        std::size_t const shown = report.lines.size() < 20 ? report.lines.size() : std::size_t(20);
+        for (std::size_t i = 0; i < shown; ++i)
+            handler->PSendSysMessage("TortoiseBots: %s", report.lines[i].c_str());
+        if (report.lines.size() > shown)
+            handler->PSendSysMessage("TortoiseBots: ... and %u more line(s).", uint32(report.lines.size() - shown));
+        handler->PSendSysMessage("TortoiseBots: %s.", report.summary.c_str());
+        return true;
+    }
+
+    // `.tb pool pairs fix [dry]`: list pool bots with a race/class pair Forever does not offer; `fix` deletes and
+    // re-creates the eligible ones with valid pairs. `fix dry` changes nothing. Skipped bots are logged with the reason.
+    static bool HandlePoolPairs(ChatHandler* handler, Tail args)
+    {
+        std::vector<std::string> const words = WordsOf(args);
+        TortoiseBots::world::PoolPairsCommand const command = TortoiseBots::world::ParsePoolPairsCommand(words);
+        if (command == TortoiseBots::world::PoolPairsCommand::Invalid)
+            return Fail(handler, "usage: `.tb pool pairs fix [dry]`.");
+        bool const dryRun = command == TortoiseBots::world::PoolPairsCommand::FixDry;
+        if (!dryRun && !handler->HasPermission(rbac::RBAC_PERM_COMMAND_ACCOUNT_DELETE))
+            return Fail(handler, "`.tb pool pairs fix` deletes and re-creates characters: it needs the permission of `.account delete`. `.tb pool pairs fix dry` is the read-only preview.");
+        TortoiseBots::pool::Reset::PairsFixReport const report = TortoiseBots::pool::Reset::FixPairs(dryRun);
+        if (!report.ok)
+        {
+            handler->PSendSysMessage("TortoiseBots: pairs fix failed: %s.", report.message.c_str());
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        for (std::string const& line : report.pairLines)
+            handler->PSendSysMessage("TortoiseBots: %s", line.c_str());
         std::size_t const shown = report.lines.size() < 20 ? report.lines.size() : std::size_t(20);
         for (std::size_t i = 0; i < shown; ++i)
             handler->PSendSysMessage("TortoiseBots: %s", report.lines[i].c_str());

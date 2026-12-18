@@ -54,9 +54,11 @@ TortoiseBots.Pool.GearOnCreate = 1
 
 ### What a new character looks like
 
-By default (`TortoiseBots.Pool.CensusComposition = 1`) the pool rolls each new character the way the live game looks (aotc.gg, read 2026-11-24): class by its share of the faction, race within the faction among the pairs ForeverCore can create, gender by the class's female share. The faction alternates, so the pool stays half Alliance and half Horde, and both Skyborne races are part of the mix. `0` keeps the old balanced sequence: the vanilla races in turn and a random class of the race.
+By default (`TortoiseBots.Pool.CensusComposition = 1`) the pool rolls each new character the way the live game looks (aotc.gg, read 2026-11-24): class by its share of the faction, race within the faction among the pairs the Forever client offers, gender by the class's female share. The faction alternates, so the pool stays half Alliance and half Horde, and both Skyborne races are part of the mix. `0` keeps the old balanced sequence: the vanilla races in turn and a random class of the race.
 
 The face is rolled too: skin, face, hair style, hair colour, facial hair and every other feature the character's race and gender offers gets one random valid option at creation, so two bots of a race and gender rarely look alike. The choice is saved with the character and never rolled again, so a relog, a respec or a reseed keeps the look. A character whose options the server's client data cannot satisfy keeps the default look instead of failing creation. The same roll covers pool characters, hired companions and auction-house sellers, since all three are made by the same creation path.
+
+The pool only creates race/class pairs the Forever client offers at character creation (`forever/data/forever-race-class-pairs.csv`). Existing pool bots with a pair Forever does not offer can be listed and repaired with [`.tb pool pairs fix [dry]`](admin-commands.md#the-bot-pool); player characters, hired/claimed/mastered bots, guilded bots and bots grouped with a real player are left alone.
 
 A pool bot's spec tree follows the live spec shares of its class (`TortoiseBots.Pool.CensusSpec = 1`); `0` keeps the pool's own roll. A commanded bot always gets the spec its role needs.
 
