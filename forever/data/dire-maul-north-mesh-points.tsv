@@ -26,6 +26,11 @@
 # 17.4 yd straight line), and the r5a pull spot 397.4 315.5 11.2 -> the ramp foot 26.0 yd (1.16x its 22.5 yd straight line).
 # 2026_12_15_31 (group1_deep_fight) moves the fight points (1,7)/(1,10) (rest rows) to (1,5)'s point 439.642 134.562 -2.499; no new move point.
 # 2026_12_15_35 (fengus_stand_in) moves the stand (1,17) to F' 479.0 325.0 2.97 (off 0.00, mesh 2.97); its hops are complete, at most 1.00x their straight line: 477.83 340.6 2.85 (group 5's pull point) -> F' 15.6 yd (15.6), F' -> 444.62 353.23 3.38 (group 6) 44.5 yd (44.5), F' -> 470.633 340.428 2.852 17.6 yd (17.6) and back 17.6 yd (17.6).
+# 2026_12_18_01 (full3_bake) adds the full run 3 copy B live-edit move points: A 349.0 246.0 11.4 (off 0.00, mesh 11.40),
+# B 348.0 230.5 11.33 (off 0.00, mesh 11.33), Q 427.0 284.0 11.03 (off 0.00, mesh 11.03), S 453.5 540.2 -22.1 (off 1.37,
+# mesh -23.47), P 514.67 585.33 -9.5 (off 0.00, mesh -9.50) and the crest 526.67 585.33 -4.41 (off 0.01, mesh -4.40). Probes
+# (VM path-check --server-filter, map 429, all complete): F 357.22 267.02 11.21 -> A 22.6 yd, A -> B 15.5 yd, 512.0 593.067
+# -25.295 -> P 65.4 yd, P -> crest 13.0 yd, (1,41) 423.467 280.533 11.238 -> Q 5.0 yd, (2,7) 425.41 543.03 -18.26 -> S 29.0 yd.
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	254.92	-19.463	-2.56	0.18	-2.39
 0	2	move	303.5	11.5	-3.7	0.00	-3.70
@@ -124,3 +129,10 @@
 4	7	move	800.13	478.19	37.51	0.00	37.51
 1	11	move	473.0	157.0	3.5	0.46	3.96
 1	17	move	479.0	325.0	2.97	0.00	2.97
+1	42	move	427.0	284.0	11.03	0.00	11.03
+1	44	move	427.0	284.0	11.03	0.00	11.03
+1	48	move	349.0	246.0	11.4	0.00	11.40
+1	51	move	348.0	230.5	11.33	0.00	11.33
+2	8	move	453.5	540.2	-22.1	1.37	-23.47
+3	0	move	514.67	585.33	-9.5	0.00	-9.50
+3	2	move	526.67	585.33	-4.41	0.01	-4.40
