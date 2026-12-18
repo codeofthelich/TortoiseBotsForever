@@ -86,7 +86,9 @@ Stops a follower before an unpulled pack in a dungeon.
 <details>
 <summary>How it works in detail</summary>
 
-Inside a dungeon or raid, with the bot out of combat and its leader more than 30 yards ahead, the bot walks the route to the leader itself instead of using the core follow. If an unpulled hostile creature stands on that route, the bot stops 3 yards outside its aggro radius and waits. It stays on until the leader is closer than 25 yards, the pack is gone, or the route changes.
+Inside a dungeon or raid, with the bot out of combat and no stay or passive order, its leader more than 30 yards ahead, the bot walks the route to the leader itself instead of using the core follow. If an unpulled hostile creature stands on that route, the bot stops 3 yards outside its aggro radius and waits. It stays on until the leader is closer than 25 yards, the pack is gone, or the route changes.
+
+While the leader is fighting, the route walk still brings the bot to the fight: the pack the leader fights is already pulled and never blocks, and only an unpulled pack whose aggro radius the route actually enters stops the bot. A tick that cannot start a move and has no pack to hold before is handed back to ordinary follow and combat movement.
 
 While waiting it whispers its master once per pack, at most every 30 seconds: `Pack in the way: <name>. Waiting here - pull it or come back for me.` The check runs once per second and is suspended on a transport.
 
