@@ -74,6 +74,15 @@ bool CastConsecrationAction::isUseful()
     if (inReach >= 3)
         return true;
 
+    // #1296: a tanking paladin on a boss or an elite keeps its threat up with Consecration too while it has half its
+    // mana (Aku'mai: 121 of ~150 tank turns chose nothing, and the leader out-threatened the tank).
+    if (inReach >= 1 && mana >= 50 && PlayerbotAI::IsTank(bot, true))
+        if (Unit* const target = AI_VALUE(Unit*, "current target"))
+            if (Creature* const creature = target->ToCreature())
+                if (bot->GetDistance(creature) <= 8.0f &&
+                    (creature->IsDungeonBoss() || creature->isWorldBoss() || creature->IsElite()))
+                    return true;
+
     return inReach == 2 && mana >= 70;
 }
 
