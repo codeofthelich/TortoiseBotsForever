@@ -258,7 +258,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunStandDiscipline = config.GetBoolDefault("AiPlayerbot.DungeonRunStandDiscipline", false);
     dungeonRunStandPullLosPause = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullLosPause", false);
     dungeonRunStandPullLeash = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullLeash", true);
-    dungeonRunAutoCc = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCc", false);
+    dungeonRunAutoCc = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCc", true);   // #1296: on by default in dungeons
     dungeonRunAutoCcAbove = static_cast<uint32>(std::min(40, std::max(2,
         config.GetIntDefault("AiPlayerbot.DungeonRunAutoCcAbove", 2))));
     dungeonRunAutoCcRisky = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCcRisky", false);

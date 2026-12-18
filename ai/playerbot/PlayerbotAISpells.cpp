@@ -1951,6 +1951,7 @@ bool PlayerbotAI::CastPetSpell(uint32 spellId, Unit* target)
 void PlayerbotAI::WaitForSpellCast(Spell *spell)
 {
     SetAIInternalUpdateDelay(GetSpellCastDuration(spell));
+    channelWaitSpellId = (spell && spell->m_spellInfo && spell->m_spellInfo->IsChanneled()) ? spell->m_spellInfo->Id : 0;
 }
 
 void PlayerbotAI::InterruptSpell(bool withMeleeAndAuto, const char* site, float movedYd)

@@ -84,6 +84,10 @@ int main()
     // resurrect (player knows Redemption, or a healer bot); a player without one, or a wipe, lets it release.
     CHECK(PlayerMasterInstanceRelease(true) == AutoRelease::Wait);
     CHECK(PlayerMasterInstanceRelease(false) == AutoRelease::Release);
+    // #1296: a fight still on holds the release (a release revives at once inside a dungeon)
+    CHECK(PlayerMasterInstanceRelease(false, true) == AutoRelease::Wait);
+    CHECK(PlayerMasterInstanceRelease(true, true) == AutoRelease::Wait);
+    CHECK(PlayerMasterInstanceRelease(false, false) == AutoRelease::Release);
 
     Register(nullptr);
     std::cout << "run release hold policy: ok\n";

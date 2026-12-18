@@ -1332,6 +1332,14 @@ protected:
     bool inCombat = false;
     bool isMoving = false;
     bool isWaiting = false;
+    // #1296: the channel WaitForSpellCast put the AI to sleep for (0: no channel wait). The sleep is the channel's full
+    // duration; once the channel slot is empty (the target died, the channel was broken or cancelled) the AI wakes.
+    uint32 channelWaitSpellId = 0;
+    // #1296 point 9 (StaleCombatMobPolicy.h): the creatures in combat with this bot that have no victim, since when
+    // (getMSTime), and the countdown to the next look.
+    std::unordered_map<ObjectGuid, uint32> staleCombatNoVictimSince;
+    uint32 staleCombatCheckMs = 0;
+    void UpdateStaleCombatMobs(uint32 elapsed);
     BotCheatMask cheatMask = BotCheatMask::none;
     WorldPosition jumpDestination;
     uint32 jumpTime;
