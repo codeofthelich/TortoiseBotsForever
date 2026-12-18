@@ -1,0 +1,9 @@
+{
+  "plan": "city_of_dalaran",
+  "name": "City of Dalaran",
+  "group": "dungeon",
+  "order": 7,
+  "map": 2959,
+  "status": "Offline only. Bring the Sewer Key and put the Tome on a bot. [Enter through the grate](dungeon-run-leader.md#dungeon-run-leader) before starting.",
+  "bosses": "Atrexis (247126), Lyn the Ignored (247032), Unstable Sentinel (246017), Arcanic Enigma (246016), Arcane Anomaly (245999), Mana Devourer (246008), Fel Ancient (246003), Shade of the Archmage (246020)"
+}

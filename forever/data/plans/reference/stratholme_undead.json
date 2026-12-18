@@ -1,0 +1,7 @@
+{
+  "plan": "stratholme_undead",
+  "name": "Stratholme (undead side)",
+  "group": "dungeon",
+  "order": 28,
+  "map": 329
+}

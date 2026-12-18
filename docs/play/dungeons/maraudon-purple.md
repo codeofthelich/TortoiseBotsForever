@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: maraudon_purple
+map: 349
+dungeon: Maraudon (purple side)
+order: 11
+reference_order: 15
+level: 50
+proof: full run
+proof_date: 2026-12-15
+proof_note: "Rotgrip left alone"
+players_blurb: "The proven route, its six legs, 135 pulls, five bosses, the sludge pull at step 193 and the level-50 proof's limits."
+guide_blurb: "the six legs, 135 pulls and five bosses, proven at level 50"
 ---
 
 # Maraudon Purple Guide

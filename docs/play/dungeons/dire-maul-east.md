@@ -9,6 +9,17 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: dire_maul_east
+map: 429
+dungeon: Dire Maul East
+reference_name: Dire Maul (East)
+order: 7
+reference_order: 8
+level: 58
+proof: full run
+proof_date: 2026-12-13
+players_blurb: "The proven route, four bosses, the Conservatory Door and Pusillin, and the level-58 proof's limits."
+guide_blurb: "the four legs, 94 pulls, four bosses and the Conservatory Door, proven at level 58"
 ---
 
 # Dire Maul East Guide

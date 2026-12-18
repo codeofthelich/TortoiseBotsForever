@@ -1,0 +1,8 @@
+{
+  "plan": "temple_of_ahnqiraj",
+  "name": "Temple of Ahn'Qiraj",
+  "group": "raid",
+  "order": 6,
+  "map": 531,
+  "bosses": "The Prophet Skeram (15263), Vem (15544 with Lord Kri 15511 and Princess Yauj 15543 first), Battleguard Sartura (15516), Fankriss the Unyielding (15510), Viscidus (15299), Princess Huhuran (15509), Emperor Vek'lor (15276 with Vek'nilash 15275 first), C'Thun (15727); Ouro (15517) is a hold"
+}

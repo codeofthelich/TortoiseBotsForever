@@ -9,6 +9,16 @@ relates_to:
   - play-dungeons-and-raids
   - play-dungeon-run-leader
   - play-known-limitations
+plan: gnomeregan
+map: 90
+dungeon: Gnomeregan
+order: 1
+reference_order: 10
+level: 34
+proof: full run
+proof_date: 2026-12-10
+players_blurb: "The proven route, 79 pulls, four bosses and the level-34 proof's limits."
+guide_blurb: "the five legs, 79 pulls and four bosses, proven at level 34"
 ---
 
 # Gnomeregan Guide
