@@ -6751,10 +6751,14 @@ class KarrzTrashImportTest(unittest.TestCase):
     # Trash creatures that carry a hand-authored ai_boss_tactic row outside the Karrz trash file: no boss, so no boss
     # entry needed. (109, 5271) is the Atal'ai Deathwalker, a Sunken Temple pack mob (plan pull groups 1-9); its Fear
     # interrupt row is written by 2026_12_14_53_tortoisebots_boss_tactics_sunken_temple_deathwalker_fear.sql.
+    # (429, 11448) is the Gordok Warlock, a Dire Maul North pack mob in the leg 1 and leg 3 pull rows; its kill_first
+    # row is written by the full-run-3 bake (2026_12_18_01_tortoisebots_plan_dire_maul_north_full3_bake.sql).
     OLDER_TRASH_WITH_ROWS = {
-        (43, 5761),    # Deviate Shambler (Wild Regeneration kick)
+        (43, 5761),      # Deviate Shambler (Wild Regeneration kick)
+        (429, 11444),    # Gordok Mage-Lord (Polymorph kick + cleanse, dmn-r3)
         (3065, 263438),  # Dark Iron Summoner (Magmatus's kill-first and Fireball/Summon interrupts)
         (109, 5271),   # Atal'ai Deathwalker (Fear interrupt, 2026_12_14_53; a Sunken Temple pack mob)
+        (429, 11448),  # Gordok Warlock (kill_first from the full-run-3 bake; a Dire Maul North pack mob)
     }
 
     def test_every_tactic_boss_is_a_dungeon_plan_boss_entry(self):

@@ -49,6 +49,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | Run Maraudon (purple side) with a bot party | [Maraudon Purple guide](play/dungeons/maraudon-purple.md) |
 | Run Blackfathom Deeps with a bot party | [Blackfathom Deeps guide](play/dungeons/blackfathom-deeps.md) |
 | Run Dire Maul West with a bot party | [Dire Maul West guide](play/dungeons/dire-maul-west.md) |
+| Run Dire Maul North with a bot party | [Dire Maul North guide](play/dungeons/dire-maul-north.md) |
 | Handle a wipe and get back to the instance | [Dead bots and wipes](play/dungeons-and-raids.md#dead-bots) |
 | Fill a missing tank or healer role with free bots | [Dungeon fill](play/commands/roster-and-hiring.md) and [Queues](world/queues.md) |
 | Send a bot in my guild to farm, buy or craft for the bank | [Guild orders](play/guild-orders.md) |
@@ -92,6 +93,7 @@ Welcome to the TortoiseBots documentation catalog for **ForeverCore**. This know
 | [Maraudon Purple guide](play/dungeons/maraudon-purple.md) | The proven route, its six legs, 135 pulls, five bosses, the sludge pull at step 193 and the level-50 proof's limits. |
 | [Blackfathom Deeps guide](play/dungeons/blackfathom-deeps.md) | The proven route, its seven legs, 142 pulls, five bosses, the shrine event and the level-26 proof's known gaps and limits. |
 | [Dire Maul West guide](play/dungeons/dire-maul-west.md) | The cleared route, its six legs, 112 pulls, five bosses, the pylon and crystal holds, the level-60 proof and the tank death at step 230. |
+| [Dire Maul North guide](play/dungeons/dire-maul-north.md) | The proven route, its five legs, 74 pulls, four bosses, the Guard Fengus and ledge-edge stand pulls, and the level-60 proof's known pauses fixed and its limits. |
 | [Run leader](play/dungeon-run-leader.md) | `.tb run` and the plan tables, for server admins. |
 | [Boss tactics](play/boss-tactics.md) | The five-man per-boss rows and stand seats, and what of the raid rules still does not run. |
 | [Resist gear](play/resist-gear.md) | The raid-boss resistance swap, its settings, read-outs and crash-safe store. |
