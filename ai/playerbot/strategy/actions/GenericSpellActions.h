@@ -494,6 +494,9 @@ namespace ai
         virtual std::string getName() override { return PartyMemberActionNameSupport::getName(); }
         virtual std::string GetTargetName() override { return "party member to dispel"; }
         virtual std::string GetTargetQualifier() override { return std::to_string(dispelType); }
+        // #1296: a tank in a fight leaves the others' cleanses to the healer while one lives (Aku'mai: the paladin
+        // tank spent 11 turns on Purify Poison and lost the boss to the leader for 4 s). Itself and a healer still get it.
+        virtual bool isUseful() override;
 
     protected:
         uint32 dispelType;

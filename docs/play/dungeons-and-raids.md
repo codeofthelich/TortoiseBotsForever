@@ -118,6 +118,7 @@ The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has 
 - [Maraudon Purple](dungeons/maraudon-purple.md): the six legs, 135 pulls and five bosses, proven at level 50.
 - [Blackfathom Deeps](dungeons/blackfathom-deeps.md): the seven legs, 142 pulls, five bosses and the shrine event, proven at level 26.
 - [Dire Maul West](dungeons/dire-maul-west.md): the six legs, 112 pulls and five bosses, cleared at level 60 (the tank died once at step 230).
+- [Dire Maul North](dungeons/dire-maul-north.md): the five legs, 74 pulls and four bosses, proven at level 60 with the step-94 body pull.
 <!-- END generated: dungeon-guides -->
 
 ## Turtle content

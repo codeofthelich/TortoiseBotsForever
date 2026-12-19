@@ -1646,3 +1646,25 @@ bool CastItemTargetAction::HasItemSpellCooldown(uint32 itemId)
 
     return false;
 }
+
+bool CurePartyMemberAction::isUseful()
+{
+    if (!CastSpellAction::isUseful())
+        return false;
+    if (!bot->IsInCombat() || !PlayerbotAI::IsTank(bot, true))
+        return true;
+    Unit* const target = GetTarget();
+    if (!target || target == bot)
+        return true;
+    if (target->IsPlayer() && PlayerbotAI::IsHeal((Player*)target, true))
+        return true;
+    // Another living healer on the map takes the cleanse.
+    if (Group* const group = bot->GetGroup())
+        for (Player* const member : LiveGroupMembers(group))
+        {
+            if (member && member != bot && member->IsAlive() && member->IsInWorld() && member->GetMapId() == bot->GetMapId() &&
+                PlayerbotAI::IsHeal(member, true))
+                return false;
+        }
+    return true;
+}

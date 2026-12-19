@@ -178,10 +178,10 @@ holy	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for pala
 holy	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:34
 holy	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:42
 holy	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:50
-holy	condition	HasAura(ordered, bot)	unread	the regex cannot read ordered	ai/playerbot/strategy/paladin/PaladinActions.cpp:104
-holy	condition	HasAura(aura, bot)	unread	the regex cannot read aura	ai/playerbot/strategy/paladin/PaladinActions.cpp:134
-holy	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:218
-holy	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:263
+holy	condition	HasAura(ordered, bot)	unread	the regex cannot read ordered	ai/playerbot/strategy/paladin/PaladinActions.cpp:113
+holy	condition	HasAura(aura, bot)	unread	the regex cannot read aura	ai/playerbot/strategy/paladin/PaladinActions.cpp:143
+holy	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:227
+holy	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:272
 holy	condition	HasAura("seal of fury", bot)	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinActions.h:42
 holy	condition	HasSpell("seal of fury")	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp:19
 holy	condition	HasAura("seal of fury", botAI->GetBot())	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp:20
@@ -208,10 +208,10 @@ protection	condition	HasAura("forbearance", bot)	dead-all	not in class-spells fo
 protection	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:34
 protection	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:42
 protection	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:50
-protection	condition	HasAura(ordered, bot)	unread	the regex cannot read ordered	ai/playerbot/strategy/paladin/PaladinActions.cpp:104
-protection	condition	HasAura(aura, bot)	unread	the regex cannot read aura	ai/playerbot/strategy/paladin/PaladinActions.cpp:134
-protection	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:218
-protection	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:263
+protection	condition	HasAura(ordered, bot)	unread	the regex cannot read ordered	ai/playerbot/strategy/paladin/PaladinActions.cpp:113
+protection	condition	HasAura(aura, bot)	unread	the regex cannot read aura	ai/playerbot/strategy/paladin/PaladinActions.cpp:143
+protection	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:227
+protection	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:272
 protection	condition	HasAura("seal of fury", bot)	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinActions.h:42
 protection	condition	HasSpell("seal of fury")	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp:19
 protection	condition	HasAura("seal of fury", botAI->GetBot())	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp:20
@@ -238,10 +238,10 @@ retribution	condition	HasAura("forbearance", bot)	dead-all	not in class-spells f
 retribution	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:34
 retribution	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:42
 retribution	condition	HasAura("forbearance", bot)	dead-all	not in class-spells for paladin (no paladin spec knows it)	ai/playerbot/strategy/paladin/PaladinActions.cpp:50
-retribution	condition	HasAura(ordered, bot)	unread	the regex cannot read ordered	ai/playerbot/strategy/paladin/PaladinActions.cpp:104
-retribution	condition	HasAura(aura, bot)	unread	the regex cannot read aura	ai/playerbot/strategy/paladin/PaladinActions.cpp:134
-retribution	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:218
-retribution	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:263
+retribution	condition	HasAura(ordered, bot)	unread	the regex cannot read ordered	ai/playerbot/strategy/paladin/PaladinActions.cpp:113
+retribution	condition	HasAura(aura, bot)	unread	the regex cannot read aura	ai/playerbot/strategy/paladin/PaladinActions.cpp:143
+retribution	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:227
+retribution	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/paladin/PaladinActions.cpp:272
 retribution	condition	HasAura("seal of fury", bot)	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinActions.h:42
 retribution	condition	HasSpell("seal of fury")	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp:19
 retribution	condition	HasAura("seal of fury", botAI->GetBot())	live	trainer level 10	ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp:20

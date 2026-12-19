@@ -85,6 +85,36 @@ bool PartyMemberInRealCombat(Player* bot)
     return false;
 }
 
+// #1296: a live attacker has a same-map party member (or that member's pet) as its victim. Unlike the combat flags
+// this ignores a mob that keeps the party in combat without fighting anybody (a water mob that cannot reach them).
+bool PartyUnderAttack(Player* bot)
+{
+    auto attacked = [](Unit* unit) -> bool
+    {
+        if (!unit || !unit->IsInWorld() || !unit->IsAlive())
+            return false;
+        for (Unit* attacker : unit->getAttackers())
+            if (attacker && attacker->IsAlive() && attacker->GetVictim() == unit)
+                return true;
+        return false;
+    };
+    if (!bot)
+        return false;
+    if (attacked(bot) || attacked(bot->GetPet()))
+        return true;
+    Group* const group = bot->GetGroup();
+    if (!group)
+        return false;
+    for (Player* member : LiveGroupMembers(group))
+    {
+        if (!member || member == bot || member->GetMapId() != bot->GetMapId())
+            continue;
+        if (attacked(member) || attacked(member->GetPet()))
+            return true;
+    }
+    return false;
+}
+
 // Mirrors DrinkAction/EatAction's GroupIsFighting gate (MealGatePolicy.h):
 // has attackers, a near member in a real fight, or the run's fight mark.
 bool MealGateHolds(PlayerbotAI* ai)
@@ -110,6 +140,19 @@ bool ai::HealerRestDefersTopUp(PlayerbotAI* ai)
         return false;
 
     AiObjectContext* const context = ai->GetAiObjectContext();
+    uint8 const manaNow = context->GetValue<uint8>("mana", "self target")->Get();
+    // #1296 safety net (HealerDryHold): nearly dry and nobody is being hit, so the top-ups wait for mana.
+    {
+        Value<bool>* const dry = context->GetValue<bool>("manual bool", "healer dry hold");
+        bool const was = dry->Get();
+        bool const hold = (manaNow < HealerDryResumePct || was) &&
+            HealerDryHold(PartyUnderAttack(bot), manaNow, was);
+        if (hold != was)
+            dry->Set(hold);
+        if (hold)
+            return true;
+    }
+
     HealerRestState state{};
     state.healer = healer;
     state.usesMana = usesMana;

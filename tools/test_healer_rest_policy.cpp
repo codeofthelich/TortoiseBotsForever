@@ -169,6 +169,14 @@ int main()
     CHECK(HealerRestWanted(70, 65, 85, true, false));
     CHECK(!HealerRestWanted(85, 65, 85, true, false));
 
+    // #1296 dry-mana hold: starts under 30 %, lasts to 50 %, a real fight lifts it at once.
+    CHECK(HealerDryHold(false, 1, false));
+    CHECK(HealerDryHold(false, 29, false));
+    CHECK(!HealerDryHold(false, 30, false));
+    CHECK(HealerDryHold(false, 40, true));
+    CHECK(!HealerDryHold(false, 50, true));
+    CHECK(!HealerDryHold(true, 1, true));
+
     std::printf("PASS: %d healer-rest checks\n", checks);
     return 0;
 }

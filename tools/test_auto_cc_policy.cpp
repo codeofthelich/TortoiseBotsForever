@@ -43,7 +43,9 @@ int main()
     CHECK(!AutoCcDefaultEnabled(false, true, false, false, false));   // no real player master
     CHECK(!AutoCcDefaultEnabled(true, false, false, false, false));   // not in a party
     CHECK(!AutoCcDefaultEnabled(true, true, true, false, false));     // raid map or raid group
-    CHECK(!AutoCcDefaultEnabled(true, true, false, true, false));     // guided dungeon run
+    CHECK(AutoCcDefaultEnabled(true, true, false, true, false));      // #1296: dungeon run, player-led
+    CHECK(AutoCcDefaultEnabled(false, true, false, true, false));     // #1296: dungeon run, bot crew
+    CHECK(!AutoCcDefaultEnabled(false, true, true, true, false));     // a raid run keeps its free pick
     CHECK(!AutoCcDefaultEnabled(true, true, false, false, true));     // battleground
 
     // The shared default decision: default on adds, explicit on stays, explicit

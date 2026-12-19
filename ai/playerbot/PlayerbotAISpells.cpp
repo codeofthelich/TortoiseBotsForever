@@ -1951,6 +1951,7 @@ bool PlayerbotAI::CastPetSpell(uint32 spellId, Unit* target)
 void PlayerbotAI::WaitForSpellCast(Spell *spell)
 {
     SetAIInternalUpdateDelay(GetSpellCastDuration(spell));
+    channelWaitSpellId = (spell && spell->m_spellInfo && spell->m_spellInfo->IsChanneled()) ? spell->m_spellInfo->Id : 0;
 }
 
 void PlayerbotAI::InterruptSpell(bool withMeleeAndAuto, const char* site, float movedYd)
@@ -1973,6 +1974,19 @@ void PlayerbotAI::InterruptSpell(bool withMeleeAndAuto, const char* site, float 
             SpellInterrupted(currentSpell->m_spellInfo->Id);
         }
     }
+}
+
+bool PlayerbotAI::InterruptMoveBreakingChannel(const char* site, float movedYd)
+{
+    Spell* channel = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    if (!channel || !channel->m_spellInfo || !channel->m_spellInfo->HasChannelInterruptFlag(SpellAuraInterruptFlags::Moving))
+        return false;
+
+    LogCastCancel(this, site ? site : "move", CURRENT_CHANNELED_SPELL, movedYd);
+    uint32 const spellId = channel->m_spellInfo->Id;
+    bot->InterruptSpell(CURRENT_CHANNELED_SPELL);
+    SpellInterrupted(spellId);
+    return true;
 }
 
 bool PlayerbotAI::RemoveAura(const std::string& name)
